@@ -47,7 +47,6 @@ class AuthController extends Controller
             $result = $this->authService->login(
                 $request->string('identifier')->value(),
                 $request->string('password')->value(),
-                $request->string('type')->value(),
             );
 
             return response()->json([

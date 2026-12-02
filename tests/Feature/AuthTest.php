@@ -53,7 +53,6 @@ class AuthTest extends TestCase
         $response = $this->postJson('/api/v1/auth/login', [
             'identifier' => 'amina@example.com',
             'password' => 'password1',
-            'type' => 'player',
         ]);
 
         $response->assertStatus(400)->assertJsonPath('success', false);
@@ -77,7 +76,6 @@ class AuthTest extends TestCase
         $login = $this->postJson('/api/v1/auth/login', [
             'identifier' => 'amina@example.com',
             'password' => 'password1',
-            'type' => 'player',
         ]);
 
         $login->assertStatus(200)
@@ -110,7 +108,6 @@ class AuthTest extends TestCase
         $login = $this->postJson('/api/v1/auth/login', [
             'identifier' => 'amina@example.com',
             'password' => 'password1',
-            'type' => 'player',
         ]);
         $token = $login->json('data.token');
 
@@ -129,7 +126,6 @@ class AuthTest extends TestCase
         $login = $this->postJson('/api/v1/auth/login', [
             'identifier' => 'amina@example.com',
             'password' => 'password1',
-            'type' => 'player',
         ]);
         $token = $login->json('data.token');
 

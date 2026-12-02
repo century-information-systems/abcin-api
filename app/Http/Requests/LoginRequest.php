@@ -6,7 +6,6 @@ namespace App\Http\Requests;
 
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 
 class LoginRequest extends FormRequest
 {
@@ -21,9 +20,13 @@ class LoginRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'identifier' => ['required', 'string'], // email for now — club ID login lands with M3
+            // Email for now — club ID login lands with M3. One account =
+            // one role (Spatie), so there's no "type" to disambiguate: the
+            // Figma login is a single generic form, not a Club/Player
+            // toggle (that split only exists on Register, where it picks
+            // which kind of account to create).
+            'identifier' => ['required', 'string'],
             'password' => ['required', 'string'],
-            'type' => ['required', Rule::in(['club', 'player'])],
         ];
     }
 

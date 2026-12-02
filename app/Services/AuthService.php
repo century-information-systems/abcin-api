@@ -50,18 +50,18 @@ class AuthService
     }
 
     /**
+     * One account = one role — the login form itself is generic (no
+     * Club/Player toggle, per the Figma design); the account's own role
+     * (assigned at Register) is what the client uses to route after login.
+     *
      * @throws \InvalidArgumentException
      */
-    public function login(string $identifier, string $password, string $type): array
+    public function login(string $identifier, string $password): array
     {
         $user = User::where('email', $identifier)->first();
 
         if (! $user || ! Hash::check($password, $user->password)) {
             throw new \InvalidArgumentException('These credentials do not match our records.');
-        }
-
-        if (! $user->hasRole($type)) {
-            throw new \InvalidArgumentException("This account is not registered as a {$type}.");
         }
 
         if ($user->status !== 'active') {
