@@ -1,0 +1,180 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Mail\OtpMail;
+use App\Models\Otp;
+use App\Models\User;
+use Illuminate\Auth\Events\PasswordReset;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Str;
+
+class AuthService
+{
+    public function __construct() {}
+
+    /**
+     * Create the User and its role assignment, then issue an OTP.
+     * M3/M4 create the Club/Player profile row itself once those tables
+     * exist — this only creates the account shell.
+     *
+     * @param  array<string, mixed>  $data
+     *
+     * @throws \InvalidArgumentException
+     */
+    public function register(array $data): User
+    {
+        return DB::transaction(function () use ($data) {
+            $user = User::create([
+                'name' => $data['name'],
+                'email' => $data['email'],
+                'phone' => $data['phone'],
+                'password' => Hash::make($data['password']),
+                'status' => 'pending',
+            ]);
+
+            $user->assignRole($data['type']);
+
+            Log::info("User registered: {$user->id} ({$data['type']})");
+
+            $this->issueAndSendOtp($user->fresh());
+
+            return $user->fresh();
+        });
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     */
+    public function login(string $identifier, string $password, string $type): array
+    {
+        $user = User::where('email', $identifier)->first();
+
+        if (! $user || ! Hash::check($password, $user->password)) {
+            throw new \InvalidArgumentException('These credentials do not match our records.');
+        }
+
+        if (! $user->hasRole($type)) {
+            throw new \InvalidArgumentException("This account is not registered as a {$type}.");
+        }
+
+        if ($user->status !== 'active') {
+            throw new \InvalidArgumentException('Your account is not yet active. Please verify your email first.');
+        }
+
+        $token = $user->createToken('abcin')->plainTextToken;
+
+        Log::info("User logged in: {$user->id}");
+
+        return ['token' => $token, 'user' => $user];
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     */
+    public function verifyOtp(int $userId, string $code): User
+    {
+        $user = User::findOrFail($userId);
+
+        $otp = $user->otps()->whereNull('consumed_at')->latest()->first();
+
+        if (! $otp || ! $otp->isValid() || ! hash_equals($otp->code, $code)) {
+            throw new \InvalidArgumentException('That code is invalid or has expired.');
+        }
+
+        return DB::transaction(function () use ($otp, $user) {
+            $otp->consume();
+            $user->forceFill(['status' => 'active'])->save();
+
+            Log::info("User verified via OTP: {$user->id}");
+
+            return $user->fresh();
+        });
+    }
+
+    public function resendOtp(int $userId): void
+    {
+        $user = User::findOrFail($userId);
+
+        $this->issueAndSendOtp($user);
+    }
+
+    private function issueAndSendOtp(User $user): void
+    {
+        $otp = Otp::issueFor($user);
+
+        Mail::to($user->email)->queue(new OtpMail($otp));
+    }
+
+    public function logout(User $user): void
+    {
+        $user->currentAccessToken()?->delete();
+
+        Log::info("User logged out: {$user->id}");
+    }
+
+    public function sendResetLink(string $email): void
+    {
+        Password::sendResetLink(['email' => $email]);
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     */
+    public function resetPassword(string $email, string $token, string $password): void
+    {
+        $status = Password::reset(
+            ['email' => $email, 'token' => $token, 'password' => $password],
+            function (User $user, string $password) {
+                $user->forceFill(['password' => Hash::make($password)])->save();
+
+                event(new PasswordReset($user));
+
+                Log::info("Password reset for user: {$user->id}");
+            }
+        );
+
+        if ($status !== Password::PASSWORD_RESET) {
+            throw new \InvalidArgumentException(__($status));
+        }
+    }
+
+    /**
+     * Find-or-create a user from a verified Google profile and log them in.
+     * ABCIN only allows Google sign-in for the Player role.
+     */
+    public function loginWithGoogle(string $googleId, string $email, string $name): array
+    {
+        $user = User::where('email', $email)->first();
+
+        if (! $user) {
+            $user = DB::transaction(function () use ($email, $name) {
+                $user = User::create([
+                    'name' => $name,
+                    'email' => $email,
+                    'phone' => '',
+                    'password' => Hash::make(Str::random(32)),
+                    'status' => 'active', // Google already verified the email
+                ]);
+
+                $user->assignRole('player');
+
+                Log::info("User registered via Google: {$user->id}");
+
+                return $user;
+            });
+        }
+
+        $token = $user->createToken('abcin')->plainTextToken;
+
+        Log::info("User logged in via Google: {$user->id}");
+
+        return ['token' => $token, 'user' => $user];
+    }
+}

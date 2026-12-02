@@ -9,20 +9,20 @@ use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Http\Resources\Json\ResourceCollection;
 
 /**
- * Shared response envelope for every ABCIN API endpoint — see "API response
- * conventions" in Module 0 of the Technical Build Plan.
- *
- * Success: { "data": ..., "message": ... }
- * Validation errors (422) and generic errors already follow this shape via
- * Laravel's default exception handling — see bootstrap/app.php.
+ * Shared response envelope for every ABCIN API endpoint — matches the
+ * Century Laravel conventions skill: {success, message, data?, meta?}.
+ * Controllers build this inline per the skill's pattern (not exclusively
+ * through this trait) — these helpers exist for the handful of simple
+ * lookup/404 cases that don't go through a Service.
  */
 trait ApiResponse
 {
     protected function ok(JsonResource|ResourceCollection|array|null $data = null, string $message = 'OK', int $status = 200): JsonResponse
     {
         return response()->json([
-            'data' => $data,
+            'success' => true,
             'message' => $message,
+            'data' => $data,
         ], $status);
     }
 
@@ -31,12 +31,12 @@ trait ApiResponse
         return $this->ok($data, $message, 201);
     }
 
-    protected function error(string $message, int $status = 400, array $errors = []): JsonResponse
+    protected function error(string $message, int $status = 400): JsonResponse
     {
-        return response()->json(array_filter([
+        return response()->json([
+            'success' => false,
             'message' => $message,
-            'errors' => $errors ?: null,
-        ]), $status);
+        ], $status);
     }
 
     protected function notFound(string $message = 'Not found'): JsonResponse
