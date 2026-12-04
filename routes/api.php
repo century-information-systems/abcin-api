@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')->group(function () {
     require __DIR__.'/api/health.php';
 
-    // M1 — require __DIR__.'/api/auth.php';
+    require __DIR__.'/api/auth.php';
     // M3 — require __DIR__.'/api/clubs.php';
     // M4 — require __DIR__.'/api/players.php';
     // M5 — require __DIR__.'/api/approvals.php';
