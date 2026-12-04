@@ -30,7 +30,7 @@ class UpdateClubRequest extends FormRequest
             'address' => ['sometimes', 'required', 'string', 'max:500'],
             'state' => ['sometimes', 'nullable', 'string', 'max:100'],
             'chairman_name' => ['sometimes', 'required', 'string', 'max:255'],
-            'logo' => ['sometimes', ...UploadRules::logo()],
+            'logo' => ['sometimes', ...UploadRules::image()],
             'cac_document' => ['sometimes', ...UploadRules::document()],
         ];
     }

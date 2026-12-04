@@ -33,6 +33,15 @@ return Application::configure(basePath: dirname(__DIR__))
             return response()->json(['success' => false, 'message' => 'Unauthenticated.'], 401);
         });
 
+        // A Service throws this for a user-facing business-rule failure
+        // (e.g. "this article is already published") — same envelope as
+        // every other error, not a 500.
+        $exceptions->render(function (InvalidArgumentException $e, Request $request) {
+            if ($request->is('api/*')) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 400);
+            }
+        });
+
         // Policy denials (Gate::authorize) — same envelope as other errors.
         $exceptions->render(function (AccessDeniedHttpException $e, Request $request) {
             if ($request->is('api/*')) {

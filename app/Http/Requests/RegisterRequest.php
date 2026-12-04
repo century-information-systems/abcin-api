@@ -35,7 +35,7 @@ class RegisterRequest extends FormRequest
             'club_name' => ['required_if:type,club', 'nullable', 'string', 'max:255'],
             'club_address' => ['required_if:type,club', 'nullable', 'string', 'max:500'],
             'club_state' => ['nullable', 'string', 'max:100'],
-            'logo' => ['nullable', ...UploadRules::logo()],
+            'logo' => ['nullable', ...UploadRules::image()],
             'cac_document' => ['required_if:type,club', 'nullable', ...UploadRules::document()],
             'chairman_name' => ['required_if:type,club', 'nullable', 'string', 'max:255'],
             'chairman_phone' => ['nullable', 'string', 'max:20'],

@@ -11,8 +11,8 @@ namespace App\Http\Requests\Concerns;
  */
 final class UploadRules
 {
-    /** Club logo: image, max 2 MB. */
-    public const LOGO_MAX_KB = 2048;
+    /** A general-purpose image upload (club logo, news cover image, ...): max 2 MB. */
+    public const IMAGE_MAX_KB = 2048;
 
     /** CAC certificate / ID documents: PDF or image, max 5 MB. */
     public const DOCUMENT_MAX_KB = 5120;
@@ -20,9 +20,9 @@ final class UploadRules
     /**
      * @return list<string>
      */
-    public static function logo(): array
+    public static function image(): array
     {
-        return ['file', 'mimes:jpg,jpeg,png,webp', 'max:'.self::LOGO_MAX_KB];
+        return ['file', 'mimes:jpg,jpeg,png,webp', 'max:'.self::IMAGE_MAX_KB];
     }
 
     /**
