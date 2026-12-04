@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Requests;
 
+use App\Enums\OfficialRole;
+use App\Http\Requests\Concerns\UploadRules;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -26,9 +28,27 @@ class RegisterRequest extends FormRequest
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')],
             'phone' => ['required', 'string', 'max:20'],
             'password' => ['required', 'confirmed', Password::min(8)->numbers()],
-            // M3/M4 add the full club/player profile payload once their own
-            // tables exist — M1 only creates the User and assigns the role.
             'type' => ['required', Rule::in(['club', 'player'])],
+
+            // M3 — Club registration (multipart/form-data). Required only
+            // when type=club; ignored for players. M4 adds the player fields.
+            'club_name' => ['required_if:type,club', 'nullable', 'string', 'max:255'],
+            'club_address' => ['required_if:type,club', 'nullable', 'string', 'max:500'],
+            'club_state' => ['nullable', 'string', 'max:100'],
+            'logo' => ['nullable', ...UploadRules::logo()],
+            'cac_document' => ['required_if:type,club', 'nullable', ...UploadRules::document()],
+            'chairman_name' => ['required_if:type,club', 'nullable', 'string', 'max:255'],
+            'chairman_phone' => ['nullable', 'string', 'max:20'],
+            'chairman_address' => ['nullable', 'string', 'max:500'],
+            'chairman_id_document' => ['nullable', ...UploadRules::document()],
+
+            // Optional extra officials (Chairman is captured above).
+            'officials' => ['nullable', 'array', 'max:10'],
+            'officials.*.name' => ['required', 'string', 'max:255'],
+            'officials.*.role' => ['required', Rule::in(array_values(array_diff(OfficialRole::values(), [OfficialRole::Chairman->value])))],
+            'officials.*.phone' => ['nullable', 'string', 'max:20'],
+            'officials.*.address' => ['nullable', 'string', 'max:500'],
+            'officials.*.id_document' => ['nullable', ...UploadRules::document()],
         ];
     }
 
@@ -40,6 +60,11 @@ class RegisterRequest extends FormRequest
         return [
             'email.unique' => 'An account with this email already exists.',
             'password.numbers' => 'Password must contain at least one number.',
+            'cac_document.required_if' => 'Please upload the club\'s CAC certificate.',
+            'logo.max' => 'The logo must not be larger than 2 MB.',
+            'cac_document.max' => 'The CAC certificate must not be larger than 5 MB.',
+            'cac_document.mimes' => 'The CAC certificate must be a PDF, JPG or PNG file.',
+            'logo.mimes' => 'The logo must be a JPG, PNG or WebP image.',
         ];
     }
 }

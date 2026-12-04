@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Enums\Role;
 use App\Mail\OtpMail;
 use App\Models\Otp;
 use App\Models\User;
@@ -17,12 +18,14 @@ use Illuminate\Support\Str;
 
 class AuthService
 {
-    public function __construct() {}
+    public function __construct(private readonly ClubService $clubService) {}
 
     /**
-     * Create the User and its role assignment, then issue an OTP.
-     * M3/M4 create the Club/Player profile row itself once those tables
-     * exist — this only creates the account shell.
+     * Create the User and its role assignment, then issue an OTP. For a
+     * Club registration the club, its chairman and any other officials are
+     * created in the same transaction (M3); if anything fails, the uploaded
+     * files are deleted too so no orphans are left behind. M4 adds the
+     * Player profile the same way.
      *
      * @param  array<string, mixed>  $data
      *
@@ -30,23 +33,33 @@ class AuthService
      */
     public function register(array $data): User
     {
-        return DB::transaction(function () use ($data) {
-            $user = User::create([
-                'name' => $data['name'],
-                'email' => $data['email'],
-                'phone' => $data['phone'],
-                'password' => Hash::make($data['password']),
-                'status' => 'pending',
-            ]);
+        try {
+            return DB::transaction(function () use ($data) {
+                $user = User::create([
+                    'name' => $data['name'],
+                    'email' => $data['email'],
+                    'phone' => $data['phone'],
+                    'password' => Hash::make($data['password']),
+                    'status' => 'pending',
+                ]);
 
-            $user->assignRole($data['type']);
+                $user->assignRole($data['type']);
 
-            Log::info("User registered: {$user->id} ({$data['type']})");
+                if ($data['type'] === Role::Club->value) {
+                    $this->clubService->createForUser($user, $data);
+                }
 
-            $this->issueAndSendOtp($user->fresh());
+                Log::info("User registered: {$user->id} ({$data['type']})");
 
-            return $user->fresh();
-        });
+                $this->issueAndSendOtp($user->fresh());
+
+                return $user->fresh(['club']);
+            });
+        } catch (\Throwable $e) {
+            $this->clubService->discardStoredFiles();
+
+            throw $e;
+        }
     }
 
     /**
@@ -62,6 +75,10 @@ class AuthService
 
         if (! $user || ! Hash::check($password, $user->password)) {
             throw new \InvalidArgumentException('These credentials do not match our records.');
+        }
+
+        if ($user->status === 'suspended') {
+            throw new \InvalidArgumentException('This account has been suspended. Please contact ABCIN.');
         }
 
         if ($user->status !== 'active') {

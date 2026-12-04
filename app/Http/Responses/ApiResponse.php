@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Responses;
 
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Http\Resources\Json\ResourceCollection;
@@ -24,6 +25,27 @@ trait ApiResponse
             'message' => $message,
             'data' => $data,
         ], $status);
+    }
+
+    /**
+     * Paginated list: `data` is the page of items, `meta` the page info.
+     * Pass the page as a resource collection, e.g.
+     * `$this->paginated($page, ClubResource::collection($page->items()))`,
+     * so the API docs (Scramble) can infer the item shape.
+     */
+    protected function paginated(LengthAwarePaginator $paginator, ResourceCollection $items, string $message = 'OK'): JsonResponse
+    {
+        return response()->json([
+            'success' => true,
+            'message' => $message,
+            'data' => $items,
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+                'last_page' => $paginator->lastPage(),
+            ],
+        ]);
     }
 
     protected function created(JsonResource|array|null $data = null, string $message = 'Created'): JsonResponse

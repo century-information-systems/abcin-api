@@ -1,0 +1,31 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Http\Controllers\Api\ClubController;
+use App\Http\Controllers\Api\ClubMemberController;
+use Illuminate\Support\Facades\Route;
+
+// M3 — Clubs. Registration is POST /auth/register with type=club.
+// Access rules live in App\Policies\ClubPolicy.
+Route::middleware('auth:sanctum')->prefix('clubs')->group(function () {
+    Route::get('/', [ClubController::class, 'index']);
+    Route::get('{club}', [ClubController::class, 'show']);
+    Route::patch('{club}', [ClubController::class, 'update']);
+    Route::post('{club}/approve', [ClubController::class, 'approve']);
+    Route::post('{club}/suspend', [ClubController::class, 'suspend']);
+    Route::get('{club}/stats', [ClubController::class, 'stats']);
+
+    // Private documents, returned as base64 data URLs after a policy check.
+    Route::get('{club}/media/{slot}/base64', [ClubController::class, 'mediaAsDataUrl'])
+        ->whereIn('slot', ['cac']);
+
+    Route::scopeBindings()->group(function () {
+        Route::get('{club}/officials/{official}/media/id-document/base64', [ClubController::class, 'officialIdDocument']);
+
+        Route::get('{club}/members', [ClubMemberController::class, 'index']);
+        Route::post('{club}/members', [ClubMemberController::class, 'store']);
+        Route::patch('{club}/members/{membership}', [ClubMemberController::class, 'update']);
+        Route::delete('{club}/members/{membership}', [ClubMemberController::class, 'destroy']);
+    });
+});

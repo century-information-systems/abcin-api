@@ -1,0 +1,338 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Enums\ClubStatus;
+use App\Enums\MembershipStatus;
+use App\Enums\MembershipType;
+use App\Enums\OfficialRole;
+use App\Models\Club;
+use App\Models\Membership;
+use App\Models\Player;
+use App\Models\User;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+
+class ClubService
+{
+    /**
+     * Club whose folder was written to by the current registration, so it can
+     * be removed if the surrounding transaction rolls back
+     * (see discardStoredFiles()).
+     */
+    private ?int $pendingClubId = null;
+
+    public function __construct(private readonly FileStorageService $files) {}
+
+    /**
+     * Create the club, its chairman and any extra officials for a newly
+     * registered Club account. Runs inside AuthService::register()'s
+     * transaction — call discardStoredFiles() if that transaction fails.
+     *
+     * @param  array<string, mixed>  $data  validated RegisterRequest data
+     */
+    public function createForUser(User $user, array $data): Club
+    {
+        $club = Club::create([
+            'user_id' => $user->id,
+            'name' => $data['club_name'],
+            'address' => $data['club_address'],
+            'state' => $data['club_state'] ?? null,
+            'chairman_name' => $data['chairman_name'],
+            'registration_date' => now()->toDateString(),
+            'status' => ClubStatus::Pending,
+        ]);
+
+        // Files go in the club's own folder, so they're stored once the id exists.
+        $this->pendingClubId = $club->id;
+        $folder = self::folder($club);
+
+        $club->forceFill([
+            'logo_path' => $this->storeIfPresent($data['logo'] ?? null, $folder, public: true),
+            'cac_document_path' => $this->storeIfPresent($data['cac_document'] ?? null, $folder),
+        ])->save();
+
+        $club->officials()->create([
+            'name' => $data['chairman_name'],
+            'role' => OfficialRole::Chairman,
+            'phone' => $data['chairman_phone'] ?? null,
+            'address' => $data['chairman_address'] ?? null,
+            'id_document_path' => $this->storeIfPresent($data['chairman_id_document'] ?? null, $folder.'/officials'),
+        ]);
+
+        foreach ($data['officials'] ?? [] as $official) {
+            $club->officials()->create([
+                'name' => $official['name'],
+                'role' => $official['role'],
+                'phone' => $official['phone'] ?? null,
+                'address' => $official['address'] ?? null,
+                'id_document_path' => $this->storeIfPresent($official['id_document'] ?? null, $folder.'/officials'),
+            ]);
+        }
+
+        Log::info("Club created: {$club->id} for user {$user->id}");
+
+        return $club;
+    }
+
+    /** Delete the folder of a club whose registration rolled back. */
+    public function discardStoredFiles(): void
+    {
+        if ($this->pendingClubId !== null) {
+            $folder = 'clubs/'.$this->pendingClubId;
+            Storage::disk(FileStorageService::PUBLIC_DISK)->deleteDirectory($folder);
+            Storage::disk(FileStorageService::PRIVATE_DISK)->deleteDirectory($folder);
+            $this->pendingClubId = null;
+        }
+    }
+
+    /** clubs/{id} — every file belonging to a club lives under here. */
+    public static function folder(Club $club): string
+    {
+        return 'clubs/'.$club->id;
+    }
+
+    /**
+     * Super Admin / Secretary listing.
+     *
+     * @param  array{search?: string|null, status?: string|null, per_page?: int|null}  $filters
+     */
+    public function list(array $filters): LengthAwarePaginator
+    {
+        return Club::query()
+            ->withCount(['memberships as members_count' => fn ($q) => $q->where('status', '!=', MembershipStatus::Rejected)])
+            ->when($filters['search'] ?? null, function ($query, string $search) {
+                $query->where(fn ($q) => $q
+                    ->where('name', 'like', "%{$search}%")
+                    ->orWhere('club_code', 'like', "%{$search}%"));
+            })
+            ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
+            ->latest('id')
+            ->paginate($filters['per_page'] ?? 15);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data  validated UpdateClubRequest data
+     */
+    public function update(Club $club, array $data): Club
+    {
+        $newFiles = [];
+        $oldLogo = $club->logo_path;
+        $oldCac = $club->cac_document_path;
+
+        try {
+            DB::transaction(function () use ($club, $data, &$newFiles) {
+                $club->fill(array_filter([
+                    'name' => $data['name'] ?? null,
+                    'address' => $data['address'] ?? null,
+                    'chairman_name' => $data['chairman_name'] ?? null,
+                ], fn ($value) => $value !== null));
+
+                if (array_key_exists('state', $data)) {
+                    $club->state = $data['state'];
+                }
+
+                if (isset($data['logo'])) {
+                    $club->logo_path = $newFiles['logo'] = $this->files->storePublic($data['logo'], self::folder($club));
+                }
+
+                if (isset($data['cac_document'])) {
+                    $club->cac_document_path = $newFiles['cac'] = $this->files->storePrivate($data['cac_document'], self::folder($club));
+                }
+
+                $club->save();
+
+                if (isset($data['chairman_name'])) {
+                    $club->chairman()->update(['name' => $data['chairman_name']]);
+                }
+            });
+        } catch (\Throwable $e) {
+            $this->files->deletePublic($newFiles['logo'] ?? null);
+            $this->files->deletePrivate($newFiles['cac'] ?? null);
+
+            throw $e;
+        }
+
+        // Replaced files are only removed once the new ones are committed.
+        if (isset($newFiles['logo'])) {
+            $this->files->deletePublic($oldLogo);
+        }
+        if (isset($newFiles['cac'])) {
+            $this->files->deletePrivate($oldCac);
+        }
+
+        Log::info("Club updated: {$club->id}");
+
+        return $club->fresh(['officials']);
+    }
+
+    public function approve(Club $club): Club
+    {
+        return DB::transaction(function () use ($club) {
+            $club->update(['status' => ClubStatus::Active]);
+
+            // Reinstating a suspended club re-enables its login.
+            if ($club->user && $club->user->status === 'suspended') {
+                $club->user->forceFill(['status' => 'active'])->save();
+            }
+
+            Log::info("Club approved: {$club->id}");
+
+            return $club->fresh();
+        });
+    }
+
+    /** Suspending a club also blocks its account's login and revokes its tokens. */
+    public function suspend(Club $club): Club
+    {
+        return DB::transaction(function () use ($club) {
+            $club->update(['status' => ClubStatus::Suspended]);
+
+            if ($club->user) {
+                if ($club->user->status === 'active') {
+                    $club->user->forceFill(['status' => 'suspended'])->save();
+                }
+                $club->user->tokens()->delete();
+            }
+
+            Log::info("Club suspended: {$club->id}");
+
+            return $club->fresh();
+        });
+    }
+
+    /**
+     * Dashboard stat tiles. Active Events / Upcoming Tournaments stay 0 until
+     * M10 (tournaments) lands.
+     *
+     * @return array{total_players: int, active_events: int, upcoming_tournaments: int, pending_approvals: int}
+     */
+    public function stats(Club $club): array
+    {
+        return [
+            'total_players' => $club->memberships()->where('status', '!=', MembershipStatus::Rejected)->count(),
+            'active_events' => 0,
+            'upcoming_tournaments' => 0,
+            'pending_approvals' => $club->memberships()->where('status', MembershipStatus::Pending)->count(),
+        ];
+    }
+
+    /**
+     * Add a member from the club dashboard. Reuses an existing player with
+     * the same email (so one person isn't duplicated across clubs),
+     * otherwise creates a new player record.
+     *
+     * @param  array<string, mixed>  $data  validated StoreMemberRequest data
+     *
+     * @throws \InvalidArgumentException
+     */
+    public function addMember(Club $club, array $data): Membership
+    {
+        return DB::transaction(function () use ($club, $data) {
+            $player = isset($data['email'])
+                ? Player::where('email', $data['email'])->first()
+                : null;
+
+            $player ??= Player::create([
+                'name' => $data['name'],
+                'email' => $data['email'] ?? null,
+                'phone' => $data['phone'] ?? null,
+                'gender' => $data['gender'] ?? null,
+                'date_of_birth' => $data['date_of_birth'] ?? null,
+                'category' => $data['category'] ?? null,
+                'status' => 'pending',
+            ]);
+
+            $type = MembershipType::from($data['type'] ?? MembershipType::Primary->value);
+
+            $this->assertCanJoin($player, $club, $type);
+
+            $membership = $club->memberships()->create([
+                'player_id' => $player->id,
+                'type' => $type,
+                'status' => MembershipStatus::Pending,
+            ]);
+
+            Log::info("Member added: player {$player->id} to club {$club->id} ({$type->value})");
+
+            return $membership->load('player');
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data  validated UpdateMemberRequest data
+     *
+     * @throws \InvalidArgumentException
+     */
+    public function updateMember(Membership $membership, array $data): Membership
+    {
+        return DB::transaction(function () use ($membership, $data) {
+            $playerFields = array_intersect_key($data, array_flip(['name', 'email', 'phone', 'gender', 'date_of_birth', 'category']));
+            if ($playerFields !== []) {
+                $membership->player->update($playerFields);
+            }
+
+            if (isset($data['type']) && $data['type'] !== $membership->type->value) {
+                $type = MembershipType::from($data['type']);
+                $this->assertTypeFree($membership->player, $type, $membership->id);
+                $membership->update(['type' => $type]);
+            }
+
+            Log::info("Member updated: membership {$membership->id}");
+
+            return $membership->fresh('player');
+        });
+    }
+
+    public function removeMember(Membership $membership): void
+    {
+        $membership->delete();
+
+        Log::info("Member removed: membership {$membership->id} from club {$membership->club_id}");
+    }
+
+    /**
+     * @throws \InvalidArgumentException
+     */
+    private function assertCanJoin(Player $player, Club $club, MembershipType $type): void
+    {
+        if ($player->memberships()->where('club_id', $club->id)->exists()) {
+            throw new \InvalidArgumentException('This player is already a member of this club.');
+        }
+
+        $this->assertTypeFree($player, $type);
+    }
+
+    /**
+     * A player can have at most one primary and one secondary club.
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function assertTypeFree(Player $player, MembershipType $type, ?int $ignoreMembershipId = null): void
+    {
+        $taken = $player->memberships()
+            ->where('type', $type)
+            ->when($ignoreMembershipId, fn ($q) => $q->whereKeyNot($ignoreMembershipId))
+            ->exists();
+
+        if ($taken) {
+            throw new \InvalidArgumentException("This player already has a {$type->value} club.");
+        }
+    }
+
+    private function storeIfPresent(?UploadedFile $file, string $directory, bool $public = false): ?string
+    {
+        if ($file === null) {
+            return null;
+        }
+
+        return $public
+            ? $this->files->storePublic($file, $directory)
+            : $this->files->storePrivate($file, $directory);
+    }
+}

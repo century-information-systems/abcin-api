@@ -1,0 +1,318 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Enums\Role;
+use App\Models\Club;
+use App\Models\Membership;
+use App\Models\Player;
+use App\Models\User;
+use Database\Seeders\RoleSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class ClubTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed(RoleSeeder::class);
+        Storage::fake('public');
+        Storage::fake('local');
+        Mail::fake();
+    }
+
+    // --- Registration -----------------------------------------------------
+
+    public function test_a_club_can_register_with_logo_and_cac_document(): void
+    {
+        $response = $this->post('/api/v1/auth/register', $this->clubPayload(), ['Accept' => 'application/json']);
+
+        $response->assertStatus(201)
+            ->assertJsonPath('data.role', 'club')
+            ->assertJsonPath('data.club.name', 'Lagos Badminton Club')
+            ->assertJsonPath('data.club.club_code', 'LBC-001')
+            ->assertJsonPath('data.club.status', 'pending');
+
+        $club = Club::firstOrFail();
+        // One folder per club; logo on the public disk, CAC on the private one.
+        $this->assertStringStartsWith("clubs/{$club->id}/", $club->logo_path);
+        $this->assertStringStartsWith("clubs/{$club->id}/", $club->cac_document_path);
+        Storage::disk('public')->assertExists($club->logo_path);
+        Storage::disk('local')->assertExists($club->cac_document_path);
+        Storage::disk('public')->assertMissing($club->cac_document_path);
+        $response->assertJsonPath('data.club.has_cac_document', true);
+        $this->assertDatabaseHas('club_officials', ['club_id' => $club->id, 'role' => 'chairman', 'name' => 'Tunde Bakare']);
+        $this->assertDatabaseHas('club_officials', ['club_id' => $club->id, 'role' => 'secretary', 'name' => 'Ngozi Eze']);
+    }
+
+    public function test_club_registration_requires_the_club_fields_but_player_registration_does_not(): void
+    {
+        $this->postJson('/api/v1/auth/register', [
+            ...$this->clubPayload(),
+            'club_name' => null, 'cac_document' => null, 'chairman_name' => null,
+        ])->assertStatus(422)->assertJsonValidationErrors(['club_name', 'cac_document', 'chairman_name']);
+
+        $this->postJson('/api/v1/auth/register', [
+            'name' => 'Amina Yusuf', 'email' => 'amina@example.com', 'phone' => '+2348012345678',
+            'password' => 'password1', 'password_confirmation' => 'password1', 'type' => 'player',
+        ])->assertStatus(201);
+
+        $this->assertDatabaseCount('clubs', 0);
+    }
+
+    public function test_uploads_are_validated_for_type_and_size(): void
+    {
+        $response = $this->post('/api/v1/auth/register', [
+            ...$this->clubPayload(),
+            'logo' => UploadedFile::fake()->create('logo.gif', 100, 'image/gif'),
+            'cac_document' => UploadedFile::fake()->create('cac.pdf', 6000, 'application/pdf'), // 6 MB > 5 MB
+        ], ['Accept' => 'application/json']);
+
+        $response->assertStatus(422)->assertJsonValidationErrors(['logo', 'cac_document']);
+        $this->assertDatabaseCount('users', 0);
+        $this->assertSame([], Storage::disk('local')->allFiles());
+    }
+
+    public function test_a_failed_registration_rolls_back_and_deletes_uploaded_files(): void
+    {
+        // Fail at the very end (sending the OTP), after the club's files are stored.
+        Mail::shouldReceive('to')->andThrow(new \RuntimeException('mail server down'));
+
+        $this->post('/api/v1/auth/register', $this->clubPayload(), ['Accept' => 'application/json'])->assertStatus(500);
+
+        $this->assertDatabaseCount('users', 0);
+        $this->assertDatabaseCount('clubs', 0);
+        $this->assertSame([], Storage::disk('public')->allFiles());
+        $this->assertSame([], Storage::disk('local')->allFiles());
+    }
+
+    // --- Access control ---------------------------------------------------
+
+    public function test_a_club_can_view_and_update_its_own_club_but_not_another(): void
+    {
+        $mine = Club::factory()->create(['name' => 'Lagos Badminton Club']);
+        $theirs = Club::factory()->create();
+        Sanctum::actingAs($mine->user);
+
+        $this->getJson("/api/v1/clubs/{$mine->id}")->assertOk()->assertJsonPath('data.club_code', 'LBC-001');
+        $this->patchJson("/api/v1/clubs/{$mine->id}", ['address' => '1 New Road'])->assertOk()->assertJsonPath('data.address', '1 New Road');
+
+        $this->getJson("/api/v1/clubs/{$theirs->id}")->assertForbidden()->assertJsonPath('success', false);
+        $this->patchJson("/api/v1/clubs/{$theirs->id}", ['address' => 'x'])->assertForbidden();
+        $this->getJson('/api/v1/clubs')->assertForbidden();
+        $this->postJson("/api/v1/clubs/{$mine->id}/approve")->assertForbidden();
+    }
+
+    public function test_secretary_can_list_and_view_clubs_but_not_change_status(): void
+    {
+        $club = Club::factory()->pending()->create();
+        Sanctum::actingAs($this->userWithRole(Role::Secretary));
+
+        $this->getJson('/api/v1/clubs')->assertOk();
+        $this->getJson("/api/v1/clubs/{$club->id}")->assertOk();
+        $this->postJson("/api/v1/clubs/{$club->id}/suspend")->assertForbidden();
+    }
+
+    public function test_unknown_club_returns_404_envelope(): void
+    {
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $this->getJson('/api/v1/clubs/999')->assertNotFound()->assertJsonPath('success', false);
+    }
+
+    // --- Private documents ------------------------------------------------
+
+    public function test_private_documents_are_returned_as_base64_only_to_allowed_users(): void
+    {
+        $club = Club::factory()->create();
+        $club->update(['cac_document_path' => UploadedFile::fake()->create('cac.pdf', 10, 'application/pdf')->store("clubs/{$club->id}", 'local')]);
+        $official = $club->officials()->create([
+            'name' => 'Ngozi Eze', 'role' => 'secretary',
+            'id_document_path' => UploadedFile::fake()->image('id.jpg')->store("clubs/{$club->id}/officials", 'local'),
+        ]);
+        $other = Club::factory()->create();
+
+        Sanctum::actingAs($club->user);
+        $this->getJson("/api/v1/clubs/{$club->id}/media/cac/base64")
+            ->assertOk()
+            ->assertJson(fn ($json) => $json->where('success', true)->where('data', fn ($d) => str_starts_with($d, 'data:application/pdf;base64,'))->etc());
+        $this->getJson("/api/v1/clubs/{$club->id}/officials/{$official->id}/media/id-document/base64")
+            ->assertOk()->assertJsonPath('data', fn ($d) => str_starts_with($d, 'data:image/jpeg;base64,'));
+        $this->getJson("/api/v1/clubs/{$club->id}/media/logo/base64")->assertNotFound(); // unknown slot
+
+        // Another club can't read them; Secretary can.
+        Sanctum::actingAs($other->user);
+        $this->getJson("/api/v1/clubs/{$club->id}/media/cac/base64")->assertForbidden();
+        $this->getJson("/api/v1/clubs/{$other->id}/media/cac/base64")->assertStatus(422); // none uploaded
+        $this->getJson("/api/v1/clubs/{$other->id}/officials/{$official->id}/media/id-document/base64")->assertNotFound();
+
+        Sanctum::actingAs($this->userWithRole(Role::Secretary));
+        $this->getJson("/api/v1/clubs/{$club->id}/media/cac/base64")->assertOk();
+    }
+
+    public function test_replacing_a_logo_deletes_the_old_file_and_deleting_a_club_removes_its_folder(): void
+    {
+        $club = Club::factory()->create();
+        Sanctum::actingAs($club->user);
+
+        $first = $this->post("/api/v1/clubs/{$club->id}", ['_method' => 'PATCH', 'logo' => UploadedFile::fake()->image('a.png')], ['Accept' => 'application/json'])->assertOk();
+        $oldPath = $club->fresh()->logo_path;
+        $this->post("/api/v1/clubs/{$club->id}", ['_method' => 'PATCH', 'logo' => UploadedFile::fake()->image('b.png')], ['Accept' => 'application/json'])->assertOk();
+
+        Storage::disk('public')->assertMissing($oldPath);
+        Storage::disk('public')->assertExists($club->fresh()->logo_path);
+        $this->assertStringContainsString("/storage/clubs/{$club->id}/", $first->json('data.logo_url'));
+
+        $club->fresh()->delete();
+        $this->assertSame([], Storage::disk('public')->allFiles("clubs/{$club->id}"));
+    }
+
+    // --- Admin listing ------------------------------------------------------
+
+    public function test_super_admin_listing_is_paginated_and_filterable(): void
+    {
+        Club::factory()->count(3)->create();
+        Club::factory()->pending()->create(['name' => 'Kano Smashers']);
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $this->getJson('/api/v1/clubs?per_page=2')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('meta.total', 4)
+            ->assertJsonPath('meta.last_page', 2);
+
+        $this->getJson('/api/v1/clubs?status=pending')->assertJsonCount(1, 'data')->assertJsonPath('data.0.name', 'Kano Smashers');
+        $this->getJson('/api/v1/clubs?search=kano')->assertJsonCount(1, 'data');
+        $this->getJson('/api/v1/clubs?search=KS-004')->assertJsonCount(1, 'data');
+        $this->getJson('/api/v1/clubs?status=bogus')->assertStatus(422);
+    }
+
+    // --- Status changes ---------------------------------------------------
+
+    public function test_suspending_a_club_blocks_its_login_and_approving_reinstates_it(): void
+    {
+        $club = Club::factory()->create();
+        $club->user->update(['email' => 'club@example.com', 'password' => 'password1']);
+        $club->user->createToken('abcin');
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $this->postJson("/api/v1/clubs/{$club->id}/suspend")->assertOk()->assertJsonPath('data.status', 'suspended');
+        $this->assertSame(0, $club->user->tokens()->count());
+
+        $this->postJson('/api/v1/auth/login', ['identifier' => 'club@example.com', 'password' => 'password1'])
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'This account has been suspended. Please contact ABCIN.');
+
+        $this->postJson("/api/v1/clubs/{$club->id}/approve")->assertOk()->assertJsonPath('data.status', 'active');
+        $this->postJson('/api/v1/auth/login', ['identifier' => 'club@example.com', 'password' => 'password1'])->assertOk();
+    }
+
+    // --- Members ----------------------------------------------------------
+
+    public function test_a_club_can_add_edit_and_remove_members(): void
+    {
+        $club = Club::factory()->create();
+        Sanctum::actingAs($club->user);
+
+        $memberId = $this->postJson("/api/v1/clubs/{$club->id}/members", [
+            'name' => 'Chidi Okafor', 'email' => 'chidi@example.com', 'gender' => 'male', 'category' => 'active',
+        ])->assertCreated()
+            ->assertJsonPath('data.type', 'primary')
+            ->assertJsonPath('data.status', 'pending')
+            ->assertJsonPath('data.player.name', 'Chidi Okafor')
+            ->json('data.id');
+
+        $this->getJson("/api/v1/clubs/{$club->id}/members")->assertOk()->assertJsonCount(1, 'data');
+        $this->getJson("/api/v1/clubs/{$club->id}/stats")->assertOk()
+            ->assertJsonPath('data.total_players', 1)
+            ->assertJsonPath('data.pending_approvals', 1);
+
+        $this->patchJson("/api/v1/clubs/{$club->id}/members/{$memberId}", ['category' => 'veteran'])
+            ->assertOk()->assertJsonPath('data.player.category', 'veteran');
+
+        $this->deleteJson("/api/v1/clubs/{$club->id}/members/{$memberId}")->assertOk();
+        $this->assertDatabaseCount('memberships', 0);
+        $this->assertDatabaseCount('players', 1); // the player record itself is kept
+    }
+
+    public function test_a_player_cannot_have_two_primary_clubs_or_join_the_same_club_twice(): void
+    {
+        $first = Club::factory()->create();
+        $second = Club::factory()->create();
+        $player = Player::factory()->create(['email' => 'chidi@example.com']);
+        Membership::factory()->for($player)->for($first)->create(); // primary at $first
+
+        Sanctum::actingAs($second->user);
+        $this->postJson("/api/v1/clubs/{$second->id}/members", ['name' => 'Chidi', 'email' => 'chidi@example.com'])
+            ->assertStatus(422)->assertJsonPath('message', 'This player already has a primary club.');
+
+        $this->postJson("/api/v1/clubs/{$second->id}/members", ['name' => 'Chidi', 'email' => 'chidi@example.com', 'type' => 'secondary'])
+            ->assertCreated();
+
+        $this->postJson("/api/v1/clubs/{$second->id}/members", ['name' => 'Chidi', 'email' => 'chidi@example.com', 'type' => 'secondary'])
+            ->assertStatus(422)->assertJsonPath('message', 'This player is already a member of this club.');
+    }
+
+    public function test_a_club_cannot_touch_another_clubs_members(): void
+    {
+        $mine = Club::factory()->create();
+        $theirs = Club::factory()->create();
+        $theirMember = Membership::factory()->for($theirs)->create();
+        Sanctum::actingAs($mine->user);
+
+        $this->getJson("/api/v1/clubs/{$theirs->id}/members")->assertForbidden();
+        $this->deleteJson("/api/v1/clubs/{$theirs->id}/members/{$theirMember->id}")->assertForbidden();
+        // Membership exists, but not under this club → 404 via scoped binding.
+        $this->deleteJson("/api/v1/clubs/{$mine->id}/members/{$theirMember->id}")->assertNotFound();
+    }
+
+    public function test_me_includes_the_club_for_club_accounts(): void
+    {
+        $club = Club::factory()->create();
+        Sanctum::actingAs($club->user);
+
+        $this->getJson('/api/v1/auth/me')->assertOk()->assertJsonPath('data.user.club.id', $club->id);
+    }
+
+    // --- Helpers ----------------------------------------------------------
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function clubPayload(): array
+    {
+        return [
+            'name' => 'Tunde Bakare',
+            'email' => 'lbc@example.com',
+            'phone' => '+2348012345678',
+            'password' => 'password1',
+            'password_confirmation' => 'password1',
+            'type' => 'club',
+            'club_name' => 'Lagos Badminton Club',
+            'club_address' => '12 Marina Road, Lagos Island',
+            'club_state' => 'Lagos',
+            'logo' => UploadedFile::fake()->image('logo.png', 200, 200),
+            'cac_document' => UploadedFile::fake()->create('cac.pdf', 300, 'application/pdf'),
+            'chairman_name' => 'Tunde Bakare',
+            'chairman_phone' => '+2348011111111',
+            'officials' => [
+                ['name' => 'Ngozi Eze', 'role' => 'secretary', 'phone' => '+2348022222222'],
+            ],
+        ];
+    }
+
+    private function userWithRole(Role $role): User
+    {
+        return User::factory()->create(['status' => 'active'])->assignRole($role->value);
+    }
+}

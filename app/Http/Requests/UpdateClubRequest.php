@@ -1,0 +1,37 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Requests;
+
+use App\Http\Requests\Concerns\UploadRules;
+use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Foundation\Http\FormRequest;
+
+/**
+ * Partial update — send only the fields that change. When uploading a new
+ * logo/CAC, send multipart/form-data as POST with `_method=PATCH` (PHP does
+ * not parse files on a real PATCH request).
+ */
+class UpdateClubRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return true; // ClubPolicy::update is checked in the controller
+    }
+
+    /**
+     * @return array<string, ValidationRule|array<mixed>|string>
+     */
+    public function rules(): array
+    {
+        return [
+            'name' => ['sometimes', 'required', 'string', 'max:255'],
+            'address' => ['sometimes', 'required', 'string', 'max:500'],
+            'state' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'chairman_name' => ['sometimes', 'required', 'string', 'max:255'],
+            'logo' => ['sometimes', ...UploadRules::logo()],
+            'cac_document' => ['sometimes', ...UploadRules::document()],
+        ];
+    }
+}
