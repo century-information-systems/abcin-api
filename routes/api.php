@@ -21,8 +21,8 @@ Route::prefix('v1')->group(function () {
 
     require __DIR__.'/api/auth.php';
     require __DIR__.'/api/clubs.php'; // M3
-    // M4 — require __DIR__.'/api/players.php';
-    // M5 — require __DIR__.'/api/approvals.php';
+    require __DIR__.'/api/players.php'; // M4
+    require __DIR__.'/api/approvals.php'; // M5
     // M6 — require __DIR__.'/api/coordinators.php';
     // M7 — require __DIR__.'/api/payments.php';
     require __DIR__.'/api/news.php'; // M8

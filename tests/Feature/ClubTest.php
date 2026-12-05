@@ -65,6 +65,7 @@ class ClubTest extends TestCase
         $this->postJson('/api/v1/auth/register', [
             'name' => 'Amina Yusuf', 'email' => 'amina@example.com', 'phone' => '+2348012345678',
             'password' => 'password1', 'password_confirmation' => 'password1', 'type' => 'player',
+            'nin' => '12345678901',
         ])->assertStatus(201);
 
         $this->assertDatabaseCount('clubs', 0);
@@ -121,6 +122,17 @@ class ClubTest extends TestCase
         $this->getJson('/api/v1/clubs')->assertOk();
         $this->getJson("/api/v1/clubs/{$club->id}")->assertOk();
         $this->postJson("/api/v1/clubs/{$club->id}/suspend")->assertForbidden();
+    }
+
+    /** M4 — a player browses clubs to request joining one; still can't change anything. */
+    public function test_a_player_can_browse_clubs_but_not_change_their_status(): void
+    {
+        Club::factory()->create();
+        Sanctum::actingAs(User::factory()->create()->assignRole(Role::Player->value));
+
+        $this->getJson('/api/v1/clubs')->assertOk();
+        $this->postJson('/api/v1/clubs/1/approve')->assertForbidden();
+        $this->patchJson('/api/v1/clubs/1', ['name' => 'x'])->assertForbidden();
     }
 
     public function test_unknown_club_returns_404_envelope(): void

@@ -12,6 +12,7 @@ use App\Models\Club;
 use App\Models\Membership;
 use App\Models\Player;
 use App\Models\User;
+use App\Services\Concerns\EnforcesMembershipRules;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +21,8 @@ use Illuminate\Support\Facades\Storage;
 
 class ClubService
 {
+    use EnforcesMembershipRules;
+
     /**
      * Club whose folder was written to by the current registration, so it can
      * be removed if the surrounding transaction rolls back
@@ -294,35 +297,6 @@ class ClubService
         $membership->delete();
 
         Log::info("Member removed: membership {$membership->id} from club {$membership->club_id}");
-    }
-
-    /**
-     * @throws \InvalidArgumentException
-     */
-    private function assertCanJoin(Player $player, Club $club, MembershipType $type): void
-    {
-        if ($player->memberships()->where('club_id', $club->id)->exists()) {
-            throw new \InvalidArgumentException('This player is already a member of this club.');
-        }
-
-        $this->assertTypeFree($player, $type);
-    }
-
-    /**
-     * A player can have at most one primary and one secondary club.
-     *
-     * @throws \InvalidArgumentException
-     */
-    private function assertTypeFree(Player $player, MembershipType $type, ?int $ignoreMembershipId = null): void
-    {
-        $taken = $player->memberships()
-            ->where('type', $type)
-            ->when($ignoreMembershipId, fn ($q) => $q->whereKeyNot($ignoreMembershipId))
-            ->exists();
-
-        if ($taken) {
-            throw new \InvalidArgumentException("This player already has a {$type->value} club.");
-        }
     }
 
     private function storeIfPresent(?UploadedFile $file, string $directory, bool $public = false): ?string

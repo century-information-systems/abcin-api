@@ -26,8 +26,13 @@ class MemberResource extends JsonResource
             'type' => $this->type->value,
             'status' => $this->status->value,
             'approved_at' => $this->approved_at?->toISOString(),
+            'rejection_reason' => $this->rejection_reason,
             'joined_at' => $this->created_at?->toISOString(),
             'player' => new PlayerResource($this->whenLoaded('player')),
+            // Present when a player's own memberships are listed (clubs they
+            // belong to); absent on a club's own roster, which already knows
+            // which club it's looking at.
+            'club' => new ClubResource($this->whenLoaded('club')),
         ];
     }
 }

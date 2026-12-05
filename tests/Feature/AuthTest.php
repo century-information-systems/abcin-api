@@ -35,6 +35,7 @@ class AuthTest extends TestCase
             'password' => 'password1',
             'password_confirmation' => 'password1',
             'type' => 'player',
+            'nin' => '12345678901',
         ]);
 
         $response->assertStatus(201)
@@ -202,6 +203,7 @@ class AuthTest extends TestCase
             'password' => 'password1',
             'password_confirmation' => 'password1',
             'type' => 'player',
+            'nin' => '12345678901',
         ];
     }
 }

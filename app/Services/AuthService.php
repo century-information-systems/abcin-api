@@ -18,14 +18,18 @@ use Illuminate\Support\Str;
 
 class AuthService
 {
-    public function __construct(private readonly ClubService $clubService) {}
+    public function __construct(
+        private readonly ClubService $clubService,
+        private readonly PlayerService $playerService,
+    ) {}
 
     /**
      * Create the User and its role assignment, then issue an OTP. For a
      * Club registration the club, its chairman and any other officials are
-     * created in the same transaction (M3); if anything fails, the uploaded
-     * files are deleted too so no orphans are left behind. M4 adds the
-     * Player profile the same way.
+     * created in the same transaction (M3); for a Player registration the
+     * Player profile is created the same way (M4) — if anything fails, the
+     * uploaded files (club only) are deleted too so no orphans are left
+     * behind.
      *
      * @param  array<string, mixed>  $data
      *
@@ -47,13 +51,15 @@ class AuthService
 
                 if ($data['type'] === Role::Club->value) {
                     $this->clubService->createForUser($user, $data);
+                } elseif ($data['type'] === Role::Player->value) {
+                    $this->playerService->createForUser($user, $data);
                 }
 
                 Log::info("User registered: {$user->id} ({$data['type']})");
 
                 $this->issueAndSendOtp($user->fresh());
 
-                return $user->fresh(['club']);
+                return $user->fresh(['club', 'player']);
             });
         } catch (\Throwable $e) {
             $this->clubService->discardStoredFiles();

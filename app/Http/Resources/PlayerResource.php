@@ -9,8 +9,6 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
- * Minimal in M3 — M4 adds NIN, approval status, memberships, etc.
- *
  * @mixin Player
  */
 class PlayerResource extends JsonResource
@@ -28,8 +26,10 @@ class PlayerResource extends JsonResource
             'phone' => $this->phone,
             'gender' => $this->gender,
             'date_of_birth' => $this->date_of_birth?->toDateString(),
+            'nin' => $this->nin,
             'category' => $this->category?->value,
             'status' => $this->status,
+            'memberships' => MemberResource::collection($this->whenLoaded('memberships')),
         ];
     }
 }
