@@ -138,15 +138,15 @@ class AuthService
     }
 
     /**
-     * The user's current OTP, in local dev only — otps.code is plaintext
-     * (not hashed), so this would be a real account-takeover vector if it
-     * ever reached a response outside local. Lets the register/resend
-     * endpoints hand the code straight back so the frontend can prefill the
-     * verify form instead of a dev digging through mail logs each time.
+     * The user's current OTP, in local dev and staging only — otps.code is
+     * plaintext (not hashed), so this must never reach a response in
+     * production. Lets the register/resend endpoints hand the code straight
+     * back so the frontend can prefill the verify form instead of a dev (or
+     * a tester on staging) digging through mail logs each time.
      */
     public function devOtpCodeFor(User $user): ?string
     {
-        if (! app()->environment('local')) {
+        if (! app()->environment(['local', 'staging'])) {
             return null;
         }
 
