@@ -20,8 +20,13 @@ class DatabaseSeeder extends Seeder
             RoleSeeder::class,
         ]);
 
-        // Demo logins + clubs for local development only.
-        if (app()->environment('local')) {
+        // Demo logins + clubs — local dev, and staging so there's something
+        // to click through and demo accounts to sign in as. Never production
+        // (see AuthService::devOtpCodeFor for the one check that stays
+        // local-only: dev_otp, which must never leak outside a dev's own
+        // machine, is a different and much narrower concern than "is there
+        // fixture data in this database").
+        if (app()->environment(['local', 'staging'])) {
             $this->call(DemoSeeder::class);
         }
     }
