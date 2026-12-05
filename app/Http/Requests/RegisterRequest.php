@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Requests;
 
 use App\Enums\OfficialRole;
+use App\Enums\PlayerCategory;
 use App\Http\Requests\Concerns\UploadRules;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
@@ -49,6 +50,12 @@ class RegisterRequest extends FormRequest
             'officials.*.phone' => ['nullable', 'string', 'max:20'],
             'officials.*.address' => ['nullable', 'string', 'max:500'],
             'officials.*.id_document' => ['nullable', ...UploadRules::document()],
+
+            // M4 — Player registration. Required only when type=player.
+            'nin' => ['required_if:type,player', 'nullable', 'string', 'digits:11', Rule::unique('players', 'nin')],
+            'gender' => ['nullable', Rule::in(['male', 'female'])],
+            'date_of_birth' => ['nullable', 'date', 'before:today'],
+            'category' => ['nullable', Rule::in(PlayerCategory::values())],
         ];
     }
 

@@ -115,7 +115,7 @@ class AuthController extends Controller
 
     public function me(Request $request): JsonResponse
     {
-        $user = $request->user()->load('club');
+        $user = $request->user()->load(['club', 'player']);
 
         return response()->json([
             'success' => true,

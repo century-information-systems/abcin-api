@@ -23,6 +23,8 @@ class UserResource extends JsonResource
             'status' => $this->status,
             // Club accounts: the club they manage (load 'club' to include it).
             'club' => new ClubResource($this->whenLoaded('club')),
+            // Player accounts: their player profile (load 'player' to include it).
+            'player' => new PlayerResource($this->whenLoaded('player')),
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
         ];

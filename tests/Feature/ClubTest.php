@@ -65,6 +65,7 @@ class ClubTest extends TestCase
         $this->postJson('/api/v1/auth/register', [
             'name' => 'Amina Yusuf', 'email' => 'amina@example.com', 'phone' => '+2348012345678',
             'password' => 'password1', 'password_confirmation' => 'password1', 'type' => 'player',
+            'nin' => '12345678901',
         ])->assertStatus(201);
 
         $this->assertDatabaseCount('clubs', 0);

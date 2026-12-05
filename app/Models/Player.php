@@ -12,8 +12,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * Minimal in M3 (enough for a club's member roster) — M4 builds the full
- * player registration on top of this model.
+ * M4 — full player registration. `player_code` is minted by
+ * PlayerService::approve() (see makeCode()), not at creation: a club can add
+ * a member, or a player can self-register, long before ABCIN approves them,
+ * and the code is the public ABCIN identifier, not an internal row id.
  */
 class Player extends Model
 {
@@ -30,6 +32,7 @@ class Player extends Model
         'nin',
         'category',
         'status',
+        'player_code',
     ];
 
     protected function casts(): array
@@ -40,14 +43,10 @@ class Player extends Model
         ];
     }
 
-    protected static function booted(): void
+    /** "P-2026-001" — the year a player was approved, then their row id. */
+    public static function makeCode(Player $player): string
     {
-        static::created(function (Player $player) {
-            if ($player->player_code === null) {
-                $code = 'P-'.$player->created_at->format('Y').'-'.str_pad((string) $player->id, 3, '0', STR_PAD_LEFT);
-                $player->forceFill(['player_code' => $code])->saveQuietly();
-            }
-        });
+        return 'P-'.now()->format('Y').'-'.str_pad((string) $player->id, 3, '0', STR_PAD_LEFT);
     }
 
     public function user(): BelongsTo

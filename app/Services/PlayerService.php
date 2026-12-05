@@ -1,0 +1,186 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Enums\MembershipStatus;
+use App\Enums\MembershipType;
+use App\Models\Club;
+use App\Models\Membership;
+use App\Models\Player;
+use App\Models\User;
+use App\Services\Concerns\EnforcesMembershipRules;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+class PlayerService
+{
+    use EnforcesMembershipRules;
+
+    /**
+     * Create (or claim) the Player profile for a newly registered player
+     * account. Runs inside AuthService::register()'s transaction.
+     *
+     * A club may already have added this person as a member — by email —
+     * before they ever registered for themselves (ClubService::addMember
+     * creates a Player with no user_id). Self-registering then CLAIMS that
+     * row (attaches user_id, fills in whatever the club didn't have) rather
+     * than creating a second, duplicate Player — otherwise the person would
+     * show up twice, once under the club's roster and once as an orphaned
+     * self-registration with none of their membership history.
+     *
+     * @param  array<string, mixed>  $data  validated RegisterRequest data
+     *
+     * @throws \InvalidArgumentException
+     */
+    public function createForUser(User $user, array $data): Player
+    {
+        $existing = $data['email']
+            ? Player::whereNull('user_id')->where('email', $data['email'])->first()
+            : null;
+
+        if ($existing) {
+            $existing->forceFill([
+                'user_id' => $user->id,
+                'phone' => $existing->phone ?? $data['phone'] ?? null,
+                'gender' => $existing->gender ?? $data['gender'] ?? null,
+                'date_of_birth' => $existing->date_of_birth ?? $data['date_of_birth'] ?? null,
+                'nin' => $existing->nin ?? $data['nin'] ?? null,
+                'category' => $existing->category ?? $data['category'] ?? null,
+            ])->save();
+
+            Log::info("Player claimed by new account: player {$existing->id}, user {$user->id}");
+
+            return $existing;
+        }
+
+        $player = Player::create([
+            'user_id' => $user->id,
+            'name' => $data['name'],
+            'email' => $data['email'],
+            'phone' => $data['phone'] ?? null,
+            'gender' => $data['gender'] ?? null,
+            'date_of_birth' => $data['date_of_birth'] ?? null,
+            'nin' => $data['nin'] ?? null,
+            'category' => $data['category'] ?? null,
+            'status' => 'pending',
+        ]);
+
+        Log::info("Player created: {$player->id} for user {$user->id}");
+
+        return $player;
+    }
+
+    /**
+     * Super Admin / Secretary listing.
+     *
+     * @param  array{search?: string|null, status?: string|null, category?: string|null, club_id?: int|null, per_page?: int|null}  $filters
+     */
+    public function list(array $filters): LengthAwarePaginator
+    {
+        return Player::query()
+            ->when($filters['search'] ?? null, function ($query, string $search) {
+                $query->where(fn ($q) => $q
+                    ->where('name', 'like', "%{$search}%")
+                    ->orWhere('player_code', 'like', "%{$search}%"));
+            })
+            ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
+            ->when($filters['category'] ?? null, fn ($query, string $category) => $query->where('category', $category))
+            ->when($filters['club_id'] ?? null, fn ($query, int $clubId) => $query->whereHas(
+                'memberships',
+                fn ($q) => $q->where('club_id', $clubId)->where('status', '!=', MembershipStatus::Rejected),
+            ))
+            ->latest('id')
+            ->paginate($filters['per_page'] ?? 15);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data  validated UpdatePlayerRequest data
+     */
+    public function update(Player $player, array $data): Player
+    {
+        $player->fill(array_filter([
+            'name' => $data['name'] ?? null,
+            'phone' => $data['phone'] ?? null,
+            'gender' => $data['gender'] ?? null,
+            'category' => $data['category'] ?? null,
+        ], fn ($value) => $value !== null));
+
+        if (array_key_exists('date_of_birth', $data)) {
+            $player->date_of_birth = $data['date_of_birth'];
+        }
+
+        $player->save();
+
+        Log::info("Player updated: {$player->id}");
+
+        return $player->fresh();
+    }
+
+    /** Flips status to active and mints the player code, once, on first approval. */
+    public function approve(Player $player): Player
+    {
+        return DB::transaction(function () use ($player) {
+            $player->status = 'active';
+
+            if ($player->player_code === null) {
+                $player->player_code = Player::makeCode($player);
+            }
+
+            $player->save();
+
+            if ($player->user && $player->user->status === 'suspended') {
+                $player->user->forceFill(['status' => 'active'])->save();
+            }
+
+            Log::info("Player approved: {$player->id}");
+
+            return $player->fresh();
+        });
+    }
+
+    /** Suspending a player also blocks its account's login and revokes its tokens. */
+    public function suspend(Player $player): Player
+    {
+        return DB::transaction(function () use ($player) {
+            $player->update(['status' => 'suspended']);
+
+            if ($player->user) {
+                if ($player->user->status === 'active') {
+                    $player->user->forceFill(['status' => 'suspended'])->save();
+                }
+                $player->user->tokens()->delete();
+            }
+
+            Log::info("Player suspended: {$player->id}");
+
+            return $player->fresh();
+        });
+    }
+
+    /**
+     * A player requesting to join a club — the other entry point into the
+     * same `memberships` queue ClubService::addMember feeds. Created
+     * pending, same as a club-initiated add: only M5's approval moves it.
+     *
+     * @throws \InvalidArgumentException
+     */
+    public function requestMembership(Player $player, Club $club, MembershipType $type): Membership
+    {
+        return DB::transaction(function () use ($player, $club, $type) {
+            $this->assertCanJoin($player, $club, $type);
+
+            $membership = $club->memberships()->create([
+                'player_id' => $player->id,
+                'type' => $type,
+                'status' => MembershipStatus::Pending,
+            ]);
+
+            Log::info("Membership requested: player {$player->id} to club {$club->id} ({$type->value})");
+
+            return $membership->load('club');
+        });
+    }
+}

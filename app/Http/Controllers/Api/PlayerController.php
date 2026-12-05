@@ -1,0 +1,84 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers\Api;
+
+use App\Enums\MembershipType;
+use App\Http\Controllers\Controller;
+use App\Http\Requests\ListPlayersRequest;
+use App\Http\Requests\RequestMembershipRequest;
+use App\Http\Requests\UpdatePlayerRequest;
+use App\Http\Resources\MemberResource;
+use App\Http\Resources\PlayerResource;
+use App\Models\Club;
+use App\Models\Player;
+use App\Services\PlayerService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Gate;
+
+/**
+ * M4 — Players. Player self-registration goes through POST /auth/register
+ * (type=player), same as a club does — see PlayerService::createForUser().
+ */
+class PlayerController extends Controller
+{
+    public function __construct(private readonly PlayerService $playerService) {}
+
+    /** GET /players — Super Admin / Secretary listing (search, status, category, club, paginated). */
+    public function index(ListPlayersRequest $request): JsonResponse
+    {
+        Gate::authorize('viewAny', Player::class);
+
+        $players = $this->playerService->list($request->validated());
+
+        return $this->paginated($players, PlayerResource::collection($players->items()));
+    }
+
+    /** GET /players/{player} */
+    public function show(Player $player): JsonResponse
+    {
+        Gate::authorize('view', $player);
+
+        return $this->ok(new PlayerResource($player->load('memberships.club')));
+    }
+
+    /** PATCH /players/{player} — profile fields only, never status or player_code. */
+    public function update(UpdatePlayerRequest $request, Player $player): JsonResponse
+    {
+        Gate::authorize('update', $player);
+
+        return $this->ok(new PlayerResource($this->playerService->update($player, $request->validated())), 'Player updated.');
+    }
+
+    /** POST /players/{player}/approve — flips status to active and mints the player code. */
+    public function approve(Player $player): JsonResponse
+    {
+        Gate::authorize('approve', $player);
+
+        return $this->ok(new PlayerResource($this->playerService->approve($player)), 'Player approved.');
+    }
+
+    /** POST /players/{player}/suspend */
+    public function suspend(Player $player): JsonResponse
+    {
+        Gate::authorize('changeStatus', $player);
+
+        return $this->ok(new PlayerResource($this->playerService->suspend($player)), 'Player suspended.');
+    }
+
+    /** POST /players/{player}/memberships — the player asking to join a club. */
+    public function requestMembership(RequestMembershipRequest $request, Player $player): JsonResponse
+    {
+        Gate::authorize('update', $player);
+
+        $club = Club::findOrFail($request->validated('club_id'));
+        $type = MembershipType::from($request->validated('type') ?? MembershipType::Primary->value);
+
+        try {
+            return $this->created(new MemberResource($this->playerService->requestMembership($player, $club, $type)), 'Membership requested.');
+        } catch (\InvalidArgumentException $e) {
+            return $this->error($e->getMessage(), 422);
+        }
+    }
+}
