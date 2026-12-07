@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Requests;
 
 use App\Enums\PlayerCategory;
+use App\Http\Requests\Concerns\UploadRules;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -27,8 +28,11 @@ class UpdatePlayerRequest extends FormRequest
             'gender' => ['sometimes', 'nullable', Rule::in(['male', 'female'])],
             'date_of_birth' => ['sometimes', 'nullable', 'date', 'before:today'],
             'category' => ['sometimes', 'nullable', Rule::in(PlayerCategory::values())],
-            // Never status or player_code here — those only move through
-            // PlayerService::approve()/suspend().
+            // Optional passport photo; multipart as POST with _method=PATCH,
+            // same convention as the club's logo.
+            'photo' => ['sometimes', ...UploadRules::image()],
+            // Never status, player_code, verified_at/by here — those only
+            // move through PlayerService::verify()/suspend().
         ];
     }
 }

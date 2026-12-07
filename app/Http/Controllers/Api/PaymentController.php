@@ -6,12 +6,12 @@ namespace App\Http\Controllers\Api;
 
 use App\Enums\PaymentType;
 use App\Http\Controllers\Controller;
-use App\Http\Requests\CreateBankTransferRequest;
 use App\Http\Requests\InitializePaystackPaymentRequest;
 use App\Http\Requests\ListPaymentsRequest;
 use App\Http\Resources\PaymentResource;
 use App\Models\Club;
 use App\Models\Payment;
+use App\Services\FileStorageService;
 use App\Services\PaymentService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
@@ -21,10 +21,10 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 
 /**
- * M7 — Payments. A payer (Club: registration/renewal; Player: dues) creates
- * and initializes their own payment; Super Admin/Financial Secretary view
- * the ledger and confirm bank transfers. Access rules live in
- * App\Policies\PaymentPolicy.
+ * Payments. A payer (Club: registration/renewal; Player: dues) creates and
+ * initializes their own payment via Paystack (the only method); the same
+ * payer, or Super Admin/Financial Secretary, can verify it. Access rules
+ * live in App\Policies\PaymentPolicy.
  */
 class PaymentController extends Controller
 {
@@ -48,32 +48,12 @@ class PaymentController extends Controller
         return $this->ok($this->paymentService->summary());
     }
 
-    /** GET /payments/{payment} — polled by the frontend after a Paystack redirect. */
+    /** GET /payments/{payment} */
     public function show(Payment $payment): JsonResponse
     {
         Gate::authorize('view', $payment);
 
         return $this->ok(new PaymentResource($payment));
-    }
-
-    /** POST /payments — bank-transfer path. */
-    public function store(CreateBankTransferRequest $request): JsonResponse
-    {
-        Gate::authorize('create', Payment::class);
-
-        $type = PaymentType::from($request->string('type')->value());
-
-        try {
-            $club = $this->resolveClub($request, $type);
-            $payable = $this->resolvePayable($request, $type);
-
-            return $this->created(
-                new PaymentResource($this->paymentService->createBankTransfer($payable, $club, $type)),
-                'Payment recorded — pending confirmation.',
-            );
-        } catch (\InvalidArgumentException $e) {
-            return $this->error($e->getMessage(), 400);
-        }
     }
 
     /** POST /payments/paystack/initialize */
@@ -118,19 +98,30 @@ class PaymentController extends Controller
         return response()->json(['success' => true]);
     }
 
-    /** PATCH /payments/{payment}/confirm — bank-transfer reconciliation. */
-    public function confirm(Payment $payment, Request $request): JsonResponse
+    /**
+     * POST /payments/{payment}/verify — called by the frontend's callback
+     * page the moment Paystack redirects back, rather than only ever
+     * relying on the webhook arriving.
+     */
+    public function verify(Payment $payment): JsonResponse
     {
-        Gate::authorize('confirm', $payment);
+        Gate::authorize('verify', $payment);
 
-        try {
-            return $this->ok(
-                new PaymentResource($this->paymentService->confirmBankTransfer($payment, $request->user())),
-                'Payment confirmed.',
-            );
-        } catch (\InvalidArgumentException $e) {
-            return $this->error($e->getMessage(), 400);
+        return $this->ok(new PaymentResource($this->paymentService->verify($payment)), 'Payment checked.');
+    }
+
+    /** GET /payments/{payment}/certificate/base64 — private; same pattern as the club's CAC document. */
+    public function certificate(Payment $payment): JsonResponse
+    {
+        Gate::authorize('view', $payment);
+
+        $dataUrl = app(FileStorageService::class)->privateDataUrl($payment->certificate_path);
+
+        if (! $dataUrl) {
+            return $this->notFound('No certificate is available for this payment yet.');
         }
+
+        return response()->json(['success' => true, 'message' => 'OK', 'data' => $dataUrl]);
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Enums\DuesCadence;
 use App\Enums\MembershipStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
@@ -12,7 +13,6 @@ use App\Mail\PaymentReceiptMail;
 use App\Models\Club;
 use App\Models\Payment;
 use App\Models\Player;
-use App\Models\User;
 use App\Services\Paystack\PaystackClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -22,52 +22,106 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
+/**
+ * Paystack is the only payment method (bank transfer was removed — nothing
+ * creates one anymore, though PaymentMethod::BankTransfer stays in the
+ * enum so any historical row still casts). Double payments are prevented
+ * by `slot_key` (see slotKeyFor()): the unique index on
+ * (payable_type, payable_id, club_id, type, slot_key) means a club or
+ * player can hold at most one pending-or-completed payment per slot —
+ * a failed payment frees its slot (slot_key set back to null) for a
+ * genuine retry.
+ */
 class PaymentService
 {
-    public function __construct(private readonly PaystackClient $paystack) {}
+    public function __construct(
+        private readonly PaystackClient $paystack,
+        private readonly CertificateService $certificates,
+    ) {}
 
+    /**
+     * @throws \InvalidArgumentException
+     */
     public function initializePaystack(Model $payable, Club $club, PaymentType $type, string $email, string $callbackUrl): array
     {
         if ($type === PaymentType::PlayerDues) {
             $this->assertPlayerDuesAllowed($payable, $club);
         }
 
-        $reference = 'ABCIN-'.Str::upper(Str::random(10));
+        $slotKey = $this->slotKeyFor($type, $club);
         $amount = $this->amountKobo($type, $club);
 
-        $payment = DB::transaction(fn () => $payable->payments()->create([
-            'club_id' => $club->id,
-            'type' => $type->value,
-            'amount' => $amount,
-            'method' => PaymentMethod::Paystack->value,
-            'status' => PaymentStatus::Pending->value,
-            'paystack_reference' => $reference,
-        ]));
+        return DB::transaction(function () use ($payable, $club, $type, $amount, $slotKey, $email, $callbackUrl) {
+            $existing = Payment::where('payable_type', $payable->getMorphClass())
+                ->where('payable_id', $payable->id)
+                ->where('club_id', $club->id)
+                ->where('type', $type->value)
+                ->where('slot_key', $slotKey)
+                ->lockForUpdate()
+                ->first();
 
-        $data = $this->paystack->initializeTransaction($email, $amount, $reference, $callbackUrl);
+            if ($existing?->status === PaymentStatus::Completed) {
+                throw new \InvalidArgumentException('This has already been paid.');
+            }
 
-        Log::info("Paystack payment initialized: {$payment->id} ({$reference})");
+            $reference = 'ABCIN-'.Str::upper(Str::random(10));
 
-        return ['payment' => $payment, 'authorization_url' => $data['authorization_url']];
+            if ($existing) {
+                // A pending retry re-uses the same row (and slot) but a
+                // fresh Paystack reference — Paystack rejects a reference
+                // it has already seen, even unpaid.
+                $existing->update(['paystack_reference' => $reference]);
+                $payment = $existing;
+            } else {
+                $payment = $payable->payments()->create([
+                    'club_id' => $club->id,
+                    'type' => $type->value,
+                    'slot_key' => $slotKey,
+                    'amount' => $amount,
+                    'method' => PaymentMethod::Paystack->value,
+                    'status' => PaymentStatus::Pending->value,
+                    'paystack_reference' => $reference,
+                ]);
+            }
+
+            try {
+                $data = $this->paystack->initializeTransaction($email, $amount, $reference, $callbackUrl);
+            } catch (\Throwable $e) {
+                if (! $existing) {
+                    $payment->delete();
+                }
+
+                throw $e;
+            }
+
+            Log::info("Paystack payment initialized: {$payment->id} ({$reference})");
+
+            return ['payment' => $payment, 'authorization_url' => $data['authorization_url']];
+        });
     }
 
-    public function createBankTransfer(Model $payable, Club $club, PaymentType $type): Payment
+    /**
+     * The missing piece M7 shipped without: a payer-triggered check,
+     * called from the frontend's callback page the moment Paystack
+     * redirects back — rather than only ever finding out from the
+     * webhook. Shares its verification rule with the webhook via
+     * applyVerification() so the two can never disagree. A no-op on an
+     * already-completed or already-failed payment.
+     */
+    public function verify(Payment $payment): Payment
     {
-        if ($type === PaymentType::PlayerDues) {
-            $this->assertPlayerDuesAllowed($payable, $club);
-        }
+        return DB::transaction(function () use ($payment) {
+            /** @var Payment $locked */
+            $locked = Payment::whereKey($payment->id)->lockForUpdate()->firstOrFail();
 
-        $payment = DB::transaction(fn () => $payable->payments()->create([
-            'club_id' => $club->id,
-            'type' => $type->value,
-            'amount' => $this->amountKobo($type, $club),
-            'method' => PaymentMethod::BankTransfer->value,
-            'status' => PaymentStatus::Pending->value,
-        ]));
+            if ($locked->status !== PaymentStatus::Pending) {
+                return $locked;
+            }
 
-        Log::info("Bank transfer payment created: {$payment->id}");
+            $verified = $this->paystack->verifyTransaction($locked->paystack_reference);
 
-        return $payment;
+            return $this->applyVerification($locked, $verified);
+        });
     }
 
     /**
@@ -85,47 +139,43 @@ class PaymentService
             return;
         }
 
-        $payment = Payment::where('paystack_reference', $reference)->first();
+        DB::transaction(function () use ($reference) {
+            $payment = Payment::where('paystack_reference', $reference)->lockForUpdate()->first();
 
-        if (! $payment || $payment->status === PaymentStatus::Completed) {
-            return;
-        }
+            if (! $payment || $payment->status !== PaymentStatus::Pending) {
+                return;
+            }
 
-        $verified = $this->paystack->verifyTransaction($reference);
+            $verified = $this->paystack->verifyTransaction($reference);
 
-        if (($verified['status'] ?? null) !== 'success' || (int) ($verified['amount'] ?? -1) !== $payment->amount) {
-            $payment->update(['status' => PaymentStatus::Failed->value]);
-            Log::info("Paystack payment failed verification: {$payment->id}");
-
-            return;
-        }
-
-        $payment->update(['status' => PaymentStatus::Completed->value]);
-        $this->sendReceipt($payment);
-
-        Log::info("Paystack payment completed: {$payment->id}");
+            $this->applyVerification($payment, $verified);
+        });
     }
 
     /**
-     * @throws \InvalidArgumentException
+     * @param  array<string, mixed>  $verified
      */
-    public function confirmBankTransfer(Payment $payment, User $admin): Payment
+    private function applyVerification(Payment $payment, array $verified): Payment
     {
-        if ($payment->method !== PaymentMethod::BankTransfer || $payment->status !== PaymentStatus::Pending) {
-            throw new \InvalidArgumentException('Only a pending bank transfer can be confirmed.');
+        if (($verified['status'] ?? null) !== 'success' || (int) ($verified['amount'] ?? -1) !== $payment->amount) {
+            // Freeing slot_key lets a genuine retry claim the same slot.
+            $payment->update(['status' => PaymentStatus::Failed->value, 'slot_key' => null]);
+            Log::info("Paystack payment failed verification: {$payment->id}");
+
+            return $payment->fresh();
         }
 
-        $payment->update([
-            'status' => PaymentStatus::Completed->value,
-            'confirmed_by' => $admin->id,
-            'confirmed_at' => now(),
-        ]);
+        $payment->update(['status' => PaymentStatus::Completed->value, 'completed_at' => now()]);
 
-        $this->sendReceipt($payment);
+        if (in_array($payment->type, [PaymentType::ClubRegistration, PaymentType::ClubRenewal], true)) {
+            $payment->update(['certificate_path' => $this->certificates->generateForPayment($payment->fresh())]);
+        }
 
-        Log::info("Bank transfer confirmed: {$payment->id} by {$admin->id}");
+        $this->sendReceipt($payment->fresh());
 
-        return $payment->refresh();
+        Log::info("Paystack payment completed: {$payment->id}");
+
+        return $payment->fresh();
     }
 
     /**
@@ -163,10 +213,10 @@ class PaymentService
         $lastRenewal = $club->payments()
             ->where('type', PaymentType::ClubRenewal->value)
             ->where('status', PaymentStatus::Completed->value)
-            ->latest('confirmed_at')
+            ->latest('completed_at')
             ->first();
 
-        $anchor = $lastRenewal?->confirmed_at ?? $club->registration_date;
+        $anchor = $lastRenewal?->completed_at ?? $club->registration_date;
 
         return $anchor ? CarbonImmutable::parse($anchor)->addYear() : null;
     }
@@ -184,7 +234,23 @@ class PaymentService
         return match ($type) {
             PaymentType::ClubRegistration => (int) config('payments.club_registration_kobo'),
             PaymentType::ClubRenewal => (int) config('payments.club_renewal_kobo'),
-            PaymentType::PlayerDues => (int) ($club->monthly_dues_kobo ?: 0),
+            PaymentType::PlayerDues => (int) ($club->dues_amount_kobo ?: 0),
+            PaymentType::EventFee => throw new \InvalidArgumentException('Event fees are not available yet.'),
+        };
+    }
+
+    /**
+     * The "slot" a payment occupies — the unique index on this plus
+     * (payable, club, type) is the whole double-payment defence.
+     */
+    private function slotKeyFor(PaymentType $type, Club $club): string
+    {
+        return match ($type) {
+            PaymentType::ClubRegistration => 'once',
+            PaymentType::ClubRenewal => now()->format('Y'),
+            PaymentType::PlayerDues => $club->dues_cadence === DuesCadence::Monthly
+                ? now()->format('Y-m')
+                : now()->format('Y'),
             PaymentType::EventFee => throw new \InvalidArgumentException('Event fees are not available yet.'),
         };
     }
@@ -203,8 +269,8 @@ class PaymentService
             throw new \InvalidArgumentException('You are not an approved member of this club.');
         }
 
-        if (($club->monthly_dues_kobo ?: 0) <= 0) {
-            throw new \InvalidArgumentException('This club has not set a monthly due — nothing to pay.');
+        if (($club->dues_amount_kobo ?: 0) <= 0) {
+            throw new \InvalidArgumentException('This club has not set a due amount — nothing to pay.');
         }
     }
 

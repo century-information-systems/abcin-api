@@ -13,9 +13,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 
 /**
- * M4 — full player registration. `player_code` is minted by
- * PlayerService::approve() (see makeCode()), not at creation: a club can add
- * a member, or a player can self-register, long before ABCIN approves them,
+ * Full player registration. `player_code` is minted by
+ * PlayerService::verify() (see makeCode()), not at creation: a club can add
+ * a member, or a player can self-register, long before ABCIN verifies them,
  * and the code is the public ABCIN identifier, not an internal row id.
  */
 class Player extends Model
@@ -34,6 +34,9 @@ class Player extends Model
         'category',
         'status',
         'player_code',
+        'photo_path',
+        'verified_at',
+        'verified_by',
     ];
 
     protected function casts(): array
@@ -41,10 +44,11 @@ class Player extends Model
         return [
             'date_of_birth' => 'date',
             'category' => PlayerCategory::class,
+            'verified_at' => 'datetime',
         ];
     }
 
-    /** "P-2026-001" — the year a player was approved, then their row id. */
+    /** "P-2026-001" — the year a player was verified, then their row id. */
     public static function makeCode(Player $player): string
     {
         return 'P-'.now()->format('Y').'-'.str_pad((string) $player->id, 3, '0', STR_PAD_LEFT);
@@ -53,6 +57,11 @@ class Player extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function verifiedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'verified_by');
     }
 
     public function memberships(): HasMany

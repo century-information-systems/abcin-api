@@ -33,6 +33,7 @@ class ClubService
     public function __construct(
         private readonly FileStorageService $files,
         private readonly PaymentService $paymentService,
+        private readonly TransferWindowService $transferWindows,
     ) {}
 
     /**
@@ -137,9 +138,10 @@ class ClubService
                     'name' => $data['name'] ?? null,
                     'address' => $data['address'] ?? null,
                     'chairman_name' => $data['chairman_name'] ?? null,
-                    // M7 — the club's own monthly due for its players; 0 (not
+                    // M7 — the club's own due for its players; 0 (not
                     // omitted) means "dues off", so this must survive the filter.
-                    'monthly_dues_kobo' => $data['monthly_dues_kobo'] ?? null,
+                    'dues_amount_kobo' => $data['dues_amount_kobo'] ?? null,
+                    'dues_cadence' => $data['dues_cadence'] ?? null,
                 ], fn ($value) => $value !== null));
 
                 if (array_key_exists('state', $data)) {
@@ -269,7 +271,7 @@ class ClubService
 
             $type = MembershipType::from($data['type'] ?? MembershipType::Primary->value);
 
-            $this->assertCanJoin($player, $club, $type);
+            $this->assertCanJoin($player, $club, $type, $this->transferWindows);
 
             $membership = $club->memberships()->create([
                 'player_id' => $player->id,

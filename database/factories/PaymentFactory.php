@@ -38,11 +38,6 @@ class PaymentFactory extends Factory
         return $this->state(['status' => PaymentStatus::Pending]);
     }
 
-    public function bankTransfer(): static
-    {
-        return $this->state(['method' => PaymentMethod::BankTransfer, 'paystack_reference' => null]);
-    }
-
     public function failed(): static
     {
         return $this->state(['status' => PaymentStatus::Failed]);

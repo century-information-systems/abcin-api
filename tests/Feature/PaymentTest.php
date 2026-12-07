@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Services\Paystack\PaystackClient;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
 use Mockery;
 use Tests\TestCase;
@@ -55,17 +56,20 @@ class PaymentTest extends TestCase
         $this->getJson("/api/v1/payments/{$payment->id}")->assertForbidden();
     }
 
-    public function test_only_super_admin_and_financial_secretary_can_confirm_a_transfer(): void
+    public function test_only_the_payer_or_admin_roles_can_verify_a_payment(): void
     {
         $club = Club::factory()->create();
-        $payment = Payment::factory()->pending()->bankTransfer()->registration()
+        $payment = Payment::factory()->pending()->registration()
             ->create(['payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id]);
+        $otherClub = Club::factory()->create();
+
+        $this->fakePaystackVerify('success', $payment->amount);
+
+        Sanctum::actingAs($otherClub->user);
+        $this->postJson("/api/v1/payments/{$payment->id}/verify")->assertForbidden();
 
         Sanctum::actingAs($club->user);
-        $this->patchJson("/api/v1/payments/{$payment->id}/confirm")->assertForbidden();
-
-        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
-        $this->patchJson("/api/v1/payments/{$payment->id}/confirm")->assertOk();
+        $this->postJson("/api/v1/payments/{$payment->id}/verify")->assertOk();
     }
 
     // --- Club registration (fixed amount, approval gate) -----------------------
@@ -73,7 +77,7 @@ class PaymentTest extends TestCase
     public function test_club_registration_charges_the_fixed_configured_amount(): void
     {
         $club = Club::factory()->pending()->create();
-        $this->fakePaystackInitialize('REG-REF');
+        $this->fakePaystackInitialize();
         Sanctum::actingAs($club->user);
 
         $this->postJson('/api/v1/payments/paystack/initialize', [
@@ -86,6 +90,7 @@ class PaymentTest extends TestCase
             'payable_id' => $club->id,
             'type' => 'club_registration',
             'amount' => config('payments.club_registration_kobo'),
+            'slot_key' => 'once',
         ]);
     }
 
@@ -113,69 +118,165 @@ class PaymentTest extends TestCase
 
     // --- Club renewal (fixed amount) -------------------------------------------
 
-    public function test_club_renewal_charges_the_fixed_configured_amount_via_bank_transfer(): void
+    public function test_club_renewal_charges_the_fixed_configured_amount(): void
     {
         $club = Club::factory()->create();
+        $this->fakePaystackInitialize();
         Sanctum::actingAs($club->user);
 
-        $this->postJson('/api/v1/payments', ['type' => 'club_renewal'])
-            ->assertCreated()
-            ->assertJsonPath('data.amount', config('payments.club_renewal_kobo'))
-            ->assertJsonPath('data.status', 'pending');
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'club_renewal',
+            'callback_url' => 'http://localhost:4210/payments/callback',
+        ])->assertOk();
+
+        $this->assertDatabaseHas('payments', [
+            'payable_type' => Club::class,
+            'payable_id' => $club->id,
+            'type' => 'club_renewal',
+            'amount' => config('payments.club_renewal_kobo'),
+            'slot_key' => now()->format('Y'),
+        ]);
     }
 
-    // --- Player dues (per-club amount) -----------------------------------------
+    // --- Player dues (per-club amount, cadence) --------------------------------
 
     public function test_player_dues_amount_comes_from_the_club_not_a_global_constant(): void
     {
-        $club = Club::factory()->create(['monthly_dues_kobo' => 750000]);
+        $club = Club::factory()->create(['dues_amount_kobo' => 750000]);
         $player = Player::factory()->create(['user_id' => $this->playerUser()->id]);
         Membership::factory()->for($player)->for($club)->create(['status' => MembershipStatus::Approved]);
+        $this->fakePaystackInitialize();
         Sanctum::actingAs($player->user);
 
-        $this->postJson('/api/v1/payments', ['type' => 'player_dues', 'club_id' => $club->id])
-            ->assertCreated()
-            ->assertJsonPath('data.amount', 750000);
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'player_dues', 'club_id' => $club->id, 'callback_url' => 'http://localhost:4210/payments/callback',
+        ])->assertOk();
+
+        $this->assertDatabaseHas('payments', ['payable_type' => Player::class, 'payable_id' => $player->id, 'amount' => 750000]);
     }
 
     public function test_a_club_with_dues_off_rejects_a_player_dues_payment(): void
     {
-        $club = Club::factory()->create(['monthly_dues_kobo' => null]);
+        $club = Club::factory()->create(['dues_amount_kobo' => null]);
         $player = Player::factory()->create(['user_id' => $this->playerUser()->id]);
         Membership::factory()->for($player)->for($club)->create(['status' => MembershipStatus::Approved]);
         Sanctum::actingAs($player->user);
 
-        $this->postJson('/api/v1/payments', ['type' => 'player_dues', 'club_id' => $club->id])
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'player_dues', 'club_id' => $club->id, 'callback_url' => 'http://localhost:4210/payments/callback',
+        ])
             ->assertStatus(400)
-            ->assertJsonPath('message', 'This club has not set a monthly due — nothing to pay.');
+            ->assertJsonPath('message', 'This club has not set a due amount — nothing to pay.');
     }
 
     public function test_a_player_not_an_approved_member_of_the_club_cannot_pay_its_dues(): void
     {
-        $club = Club::factory()->create(['monthly_dues_kobo' => 500000]);
+        $club = Club::factory()->create(['dues_amount_kobo' => 500000]);
         $player = Player::factory()->create(['user_id' => $this->playerUser()->id]);
         Sanctum::actingAs($player->user);
 
-        $this->postJson('/api/v1/payments', ['type' => 'player_dues', 'club_id' => $club->id])
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'player_dues', 'club_id' => $club->id, 'callback_url' => 'http://localhost:4210/payments/callback',
+        ])
             ->assertStatus(400)
             ->assertJsonPath('message', 'You are not an approved member of this club.');
     }
 
     public function test_a_dual_club_player_pays_each_club_separately(): void
     {
-        $primary = Club::factory()->create(['monthly_dues_kobo' => 500000]);
-        $secondary = Club::factory()->create(['monthly_dues_kobo' => 300000]);
+        $primary = Club::factory()->create(['dues_amount_kobo' => 500000]);
+        $secondary = Club::factory()->create(['dues_amount_kobo' => 300000]);
         $player = Player::factory()->create(['user_id' => $this->playerUser()->id]);
         Membership::factory()->for($player)->for($primary)->create(['type' => MembershipType::Primary, 'status' => MembershipStatus::Approved]);
         Membership::factory()->for($player)->for($secondary)->create(['type' => MembershipType::Secondary, 'status' => MembershipStatus::Approved]);
         Sanctum::actingAs($player->user);
 
-        $this->postJson('/api/v1/payments', ['type' => 'player_dues', 'club_id' => $primary->id])
-            ->assertCreated()->assertJsonPath('data.amount', 500000);
-        $this->postJson('/api/v1/payments', ['type' => 'player_dues', 'club_id' => $secondary->id])
-            ->assertCreated()->assertJsonPath('data.amount', 300000);
+        $this->fakePaystackInitialize(times: 2);
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'player_dues', 'club_id' => $primary->id, 'callback_url' => 'http://localhost:4210/payments/callback',
+        ])->assertOk();
+
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'player_dues', 'club_id' => $secondary->id, 'callback_url' => 'http://localhost:4210/payments/callback',
+        ])->assertOk();
 
         $this->assertSame(2, Payment::where('payable_type', Player::class)->where('payable_id', $player->id)->count());
+        $this->assertDatabaseHas('payments', ['club_id' => $primary->id, 'amount' => 500000]);
+        $this->assertDatabaseHas('payments', ['club_id' => $secondary->id, 'amount' => 300000]);
+    }
+
+    public function test_monthly_cadence_uses_a_year_month_slot_instead_of_a_year(): void
+    {
+        $club = Club::factory()->create(['dues_amount_kobo' => 200000, 'dues_cadence' => 'monthly']);
+        $player = Player::factory()->create(['user_id' => $this->playerUser()->id]);
+        Membership::factory()->for($player)->for($club)->create(['status' => MembershipStatus::Approved]);
+        $this->fakePaystackInitialize();
+        Sanctum::actingAs($player->user);
+
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'player_dues', 'club_id' => $club->id, 'callback_url' => 'http://localhost:4210/payments/callback',
+        ])->assertOk();
+
+        $this->assertDatabaseHas('payments', ['club_id' => $club->id, 'slot_key' => now()->format('Y-m')]);
+    }
+
+    // --- No double payments: the slot_key defence -------------------------------
+
+    public function test_a_second_initialize_for_the_same_slot_reuses_the_pending_row(): void
+    {
+        $club = Club::factory()->create();
+        Sanctum::actingAs($club->user);
+
+        $this->fakePaystackInitialize(times: 2);
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'club_renewal', 'callback_url' => 'http://localhost:4210/payments/callback',
+        ])->assertOk();
+
+        $this->assertSame(1, Payment::where('type', 'club_renewal')->count());
+        $first = Payment::where('type', 'club_renewal')->sole();
+        $firstReference = $first->paystack_reference;
+
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'club_renewal', 'callback_url' => 'http://localhost:4210/payments/callback',
+        ])->assertOk();
+
+        // Still exactly one row — the retry updated it in place with a fresh reference
+        // (Paystack rejects a reference it has already seen, even unpaid).
+        $this->assertSame(1, Payment::where('type', 'club_renewal')->count());
+        $second = Payment::where('type', 'club_renewal')->sole();
+        $this->assertSame($first->id, $second->id);
+        $this->assertNotSame($firstReference, $second->paystack_reference);
+    }
+
+    public function test_a_completed_slot_refuses_a_new_payment(): void
+    {
+        $club = Club::factory()->create();
+        Payment::factory()->registration()
+            ->create(['payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id, 'slot_key' => 'once']);
+        Sanctum::actingAs($club->user);
+
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'club_registration', 'callback_url' => 'http://localhost:4210/payments/callback',
+        ])
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'This has already been paid.');
+    }
+
+    public function test_a_failed_payment_frees_its_slot_for_a_genuine_retry(): void
+    {
+        $club = Club::factory()->create();
+        $failed = Payment::factory()->failed()->registration()
+            ->create(['payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id, 'slot_key' => null]);
+        Sanctum::actingAs($club->user);
+
+        $this->fakePaystackInitialize('RETRY-REF');
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'club_registration', 'callback_url' => 'http://localhost:4210/payments/callback',
+        ])->assertOk();
+
+        // A brand new row, distinct from the abandoned failed one.
+        $this->assertSame(2, Payment::where('type', 'club_registration')->count());
+        $this->assertDatabaseHas('payments', ['id' => $failed->id, 'status' => 'failed', 'slot_key' => null]);
     }
 
     // --- Webhook: signature + idempotency ---------------------------------------
@@ -192,64 +293,98 @@ class PaymentTest extends TestCase
         $payment = Payment::factory()->pending()->registration()
             ->create(['payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id, 'paystack_reference' => 'WEBHOOK-REF']);
 
-        $fake = Mockery::mock(PaystackClient::class);
-        $fake->shouldReceive('verifyTransaction')->once()->with('WEBHOOK-REF')
-            ->andReturn(['status' => 'success', 'amount' => $payment->amount]);
-        $this->app->instance(PaystackClient::class, $fake);
+        $this->fakePaystackVerify('success', $payment->amount);
+        $this->postSignedWebhook('WEBHOOK-REF')->assertOk();
 
-        $payload = ['event' => 'charge.success', 'data' => ['reference' => 'WEBHOOK-REF']];
-        $secret = config('services.paystack.secret_key') ?: 'test-secret';
-        config(['services.paystack.secret_key' => $secret]);
-        $signature = hash_hmac('sha512', json_encode($payload), $secret);
+        $fresh = $payment->fresh();
+        $this->assertSame('completed', $fresh->status->value);
+        $this->assertNotNull($fresh->completed_at);
+        $this->assertNotNull($fresh->certificate_path);
+    }
 
-        $this->postJson('/api/v1/payments/paystack/webhook', $payload, ['x-paystack-signature' => $signature])
-            ->assertOk();
+    public function test_webhook_marks_a_payment_failed_when_paystack_disagrees(): void
+    {
+        $club = Club::factory()->create();
+        $payment = Payment::factory()->pending()->registration()
+            ->create(['payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id, 'paystack_reference' => 'BAD-REF', 'slot_key' => 'once']);
 
-        $this->assertSame('completed', $payment->fresh()->status->value);
+        $this->fakePaystackVerify('abandoned', $payment->amount);
+        $this->postSignedWebhook('BAD-REF')->assertOk();
+
+        $fresh = $payment->fresh();
+        $this->assertSame('failed', $fresh->status->value);
+        $this->assertNull($fresh->slot_key); // slot freed for a retry
     }
 
     public function test_webhook_is_idempotent_for_an_already_completed_payment(): void
     {
         $club = Club::factory()->create();
-        $payment = Payment::factory()->registration()
+        Payment::factory()->registration()
             ->create(['payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id, 'paystack_reference' => 'DONE-REF']);
 
         $fake = Mockery::mock(PaystackClient::class);
         $fake->shouldNotReceive('verifyTransaction');
         $this->app->instance(PaystackClient::class, $fake);
 
-        $payload = ['event' => 'charge.success', 'data' => ['reference' => 'DONE-REF']];
-        $secret = config('services.paystack.secret_key') ?: 'test-secret';
-        config(['services.paystack.secret_key' => $secret]);
-        $signature = hash_hmac('sha512', json_encode($payload), $secret);
-
-        $this->postJson('/api/v1/payments/paystack/webhook', $payload, ['x-paystack-signature' => $signature])
-            ->assertOk();
+        $this->postSignedWebhook('DONE-REF')->assertOk();
     }
 
-    // --- Bank transfer confirmation ---------------------------------------------
+    // --- Manual verify (the callback-page trigger) -------------------------------
 
-    public function test_a_bank_transfer_stays_pending_until_confirmed(): void
+    public function test_verify_completes_a_pending_payment_the_same_way_the_webhook_does(): void
     {
         $club = Club::factory()->create();
+        $payment = Payment::factory()->pending()->registration()
+            ->create(['payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id, 'paystack_reference' => 'VERIFY-REF']);
+
+        $this->fakePaystackVerify('success', $payment->amount);
         Sanctum::actingAs($club->user);
-        $created = $this->postJson('/api/v1/payments', ['type' => 'club_renewal'])->assertCreated();
-        $paymentId = $created->json('data.id');
 
-        $this->assertDatabaseHas('payments', ['id' => $paymentId, 'status' => 'pending']);
-
-        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
-        $this->patchJson("/api/v1/payments/{$paymentId}/confirm")->assertOk()->assertJsonPath('data.status', 'completed');
+        $this->postJson("/api/v1/payments/{$payment->id}/verify")
+            ->assertOk()->assertJsonPath('data.status', 'completed');
     }
 
-    public function test_confirming_an_already_completed_payment_is_rejected(): void
+    public function test_verify_is_idempotent_and_never_re_calls_paystack_once_completed(): void
     {
-        $payment = Payment::factory()->create(); // Completed by default
-        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+        $club = Club::factory()->create();
+        $payment = Payment::factory()->registration()
+            ->create(['payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id]);
 
-        $this->patchJson("/api/v1/payments/{$payment->id}/confirm")
-            ->assertStatus(400)
-            ->assertJsonPath('message', 'Only a pending bank transfer can be confirmed.');
+        $fake = Mockery::mock(PaystackClient::class);
+        $fake->shouldNotReceive('verifyTransaction');
+        $this->app->instance(PaystackClient::class, $fake);
+        Sanctum::actingAs($club->user);
+
+        $this->postJson("/api/v1/payments/{$payment->id}/verify")
+            ->assertOk()->assertJsonPath('data.status', 'completed');
+    }
+
+    // --- Certificate --------------------------------------------------------
+
+    public function test_a_completed_registration_produces_a_viewable_and_downloadable_certificate(): void
+    {
+        $club = Club::factory()->create();
+        $payment = Payment::factory()->pending()->registration()
+            ->create(['payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id, 'paystack_reference' => 'CERT-REF']);
+
+        $this->fakePaystackVerify('success', $payment->amount);
+        $this->postSignedWebhook('CERT-REF')->assertOk();
+
+        Sanctum::actingAs($club->user);
+        $this->getJson("/api/v1/payments/{$payment->id}/certificate/base64")
+            ->assertOk()
+            ->assertJson(fn ($json) => $json->where('success', true)
+                ->where('data', fn ($d) => str_starts_with($d, 'data:application/pdf;base64,'))->etc());
+    }
+
+    public function test_no_certificate_before_the_payment_completes(): void
+    {
+        $club = Club::factory()->create();
+        $payment = Payment::factory()->pending()->registration()
+            ->create(['payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id]);
+
+        Sanctum::actingAs($club->user);
+        $this->getJson("/api/v1/payments/{$payment->id}/certificate/base64")->assertNotFound();
     }
 
     // --- Summary -----------------------------------------------------------------
@@ -268,12 +403,41 @@ class PaymentTest extends TestCase
         $this->assertSame(1, $summary->json('data.pending_payments'));
     }
 
-    private function fakePaystackInitialize(string $reference): void
+    // --- Helpers --------------------------------------------------------------
+
+    /**
+     * Laravel's Route caches the controller it resolves (and everything
+     * constructor-injected into it, including PaymentService) on the Route
+     * object itself, for the lifetime of the test — not just the request.
+     * So within one test, every call to the SAME route reuses the SAME
+     * PaymentService → PaystackClient, however many times `app()->instance()`
+     * is called after the first request. Call this once per test with the
+     * total number of initialize calls you expect across the whole test.
+     */
+    private function fakePaystackInitialize(string $reference = 'REF', int $times = 1): void
     {
         $fake = Mockery::mock(PaystackClient::class);
-        $fake->shouldReceive('initializeTransaction')->once()
+        $fake->shouldReceive('initializeTransaction')->times($times)
             ->andReturn(['authorization_url' => "https://paystack.test/{$reference}"]);
         $this->app->instance(PaystackClient::class, $fake);
+    }
+
+    private function fakePaystackVerify(string $status, int $amount): void
+    {
+        $fake = Mockery::mock(PaystackClient::class);
+        $fake->shouldReceive('verifyTransaction')->once()
+            ->andReturn(['status' => $status, 'amount' => $amount]);
+        $this->app->instance(PaystackClient::class, $fake);
+    }
+
+    private function postSignedWebhook(string $reference): TestResponse
+    {
+        $payload = ['event' => 'charge.success', 'data' => ['reference' => $reference]];
+        $secret = config('services.paystack.secret_key') ?: 'test-secret';
+        config(['services.paystack.secret_key' => $secret]);
+        $signature = hash_hmac('sha512', json_encode($payload), $secret);
+
+        return $this->postJson('/api/v1/payments/paystack/webhook', $payload, ['x-paystack-signature' => $signature]);
     }
 
     private function userWithRole(Role $role): User

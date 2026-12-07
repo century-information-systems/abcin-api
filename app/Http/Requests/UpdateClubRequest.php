@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Http\Requests;
 
+use App\Enums\DuesCadence;
 use App\Http\Requests\Concerns\UploadRules;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 /**
  * Partial update — send only the fields that change. When uploading a new
@@ -33,7 +35,8 @@ class UpdateClubRequest extends FormRequest
             'logo' => ['sometimes', ...UploadRules::image()],
             'cac_document' => ['sometimes', ...UploadRules::document()],
             // M7 — kobo; 0 turns dues off for this club's players.
-            'monthly_dues_kobo' => ['sometimes', 'integer', 'min:0'],
+            'dues_amount_kobo' => ['sometimes', 'integer', 'min:0'],
+            'dues_cadence' => ['sometimes', 'string', Rule::in(DuesCadence::values())],
         ];
     }
 }

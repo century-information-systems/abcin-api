@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Resources;
 
 use App\Models\Player;
+use App\Services\FileStorageService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -29,6 +30,8 @@ class PlayerResource extends JsonResource
             'nin' => $this->nin,
             'category' => $this->category?->value,
             'status' => $this->status,
+            'photo_url' => app(FileStorageService::class)->publicUrl($this->photo_path),
+            'verified_at' => $this->verified_at?->toISOString(),
             'memberships' => MemberResource::collection($this->whenLoaded('memberships')),
         ];
     }

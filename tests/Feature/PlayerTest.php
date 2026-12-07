@@ -8,6 +8,7 @@ use App\Enums\Role;
 use App\Models\Club;
 use App\Models\Membership;
 use App\Models\Player;
+use App\Models\TransferWindow;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -81,30 +82,43 @@ class PlayerTest extends TestCase
         $this->getJson('/api/v1/players')->assertForbidden();
     }
 
-    public function test_secretary_can_list_and_approve_players_but_not_suspend(): void
+    public function test_secretary_can_list_and_verify_players_but_not_suspend(): void
     {
-        $player = Player::factory()->create(['status' => 'pending']);
+        $player = Player::factory()->create(['status' => 'pending', 'nin' => '12345678901']);
         Sanctum::actingAs($this->userWithRole(Role::Secretary));
 
         $this->getJson('/api/v1/players')->assertOk();
-        $this->postJson("/api/v1/players/{$player->id}/approve")
+        $this->postJson("/api/v1/players/{$player->id}/verify")
             ->assertOk()->assertJsonPath('data.status', 'active');
         $this->postJson("/api/v1/players/{$player->id}/suspend")->assertForbidden();
     }
 
-    // --- Approval -------------------------------------------------------------
+    // --- Verification -----------------------------------------------------
 
-    public function test_approving_a_player_mints_the_code_exactly_once(): void
+    public function test_a_player_with_no_nin_cannot_be_verified(): void
     {
-        $player = Player::factory()->create(['status' => 'pending']);
+        $player = Player::factory()->create(['status' => 'pending', 'nin' => null]);
         Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
 
-        $first = $this->postJson("/api/v1/players/{$player->id}/approve")->assertOk();
+        $this->postJson("/api/v1/players/{$player->id}/verify")
+            ->assertStatus(400)
+            ->assertJsonPath('message', 'This player has no NIN on file yet — they must add one before they can be verified.');
+    }
+
+    public function test_verifying_a_player_mints_the_code_exactly_once(): void
+    {
+        $player = Player::factory()->create(['status' => 'pending', 'nin' => '12345678901']);
+        $verifier = $this->userWithRole(Role::SuperAdmin);
+        Sanctum::actingAs($verifier);
+
+        $first = $this->postJson("/api/v1/players/{$player->id}/verify")->assertOk();
         $code = $first->json('data.player_code');
         $this->assertMatchesRegularExpression('/^P-\d{4}-\d{3}$/', $code);
+        $this->assertSame($verifier->id, $player->fresh()->verified_by);
+        $this->assertNotNull($player->fresh()->verified_at);
 
-        // Approving again doesn't re-mint a different code.
-        $this->postJson("/api/v1/players/{$player->id}/approve")->assertOk()->assertJsonPath('data.player_code', $code);
+        // Verifying again doesn't re-mint a different code.
+        $this->postJson("/api/v1/players/{$player->id}/verify")->assertOk()->assertJsonPath('data.player_code', $code);
     }
 
     public function test_suspending_a_player_blocks_their_login(): void
@@ -129,14 +143,33 @@ class PlayerTest extends TestCase
         $player = Player::factory()->create(['user_id' => User::factory()->create()->id]);
         Sanctum::actingAs($player->user);
 
+        // A player's FIRST club is never a "transfer" — allowed with no window open.
         $this->postJson("/api/v1/players/{$player->id}/memberships", ['club_id' => $club->id])
             ->assertCreated()->assertJsonPath('data.type', 'primary')->assertJsonPath('data.status', 'pending');
+
+        // Any further club relationship is a transfer — gated without a window.
+        $this->postJson("/api/v1/players/{$player->id}/memberships", ['club_id' => $other->id])
+            ->assertStatus(422)->assertJsonPath('message', 'Club transfers are closed. No transfer window is currently scheduled.');
+
+        $this->openTransferWindow();
 
         $this->postJson("/api/v1/players/{$player->id}/memberships", ['club_id' => $other->id])
             ->assertStatus(422)->assertJsonPath('message', 'This player already has a primary club.');
 
         $this->postJson("/api/v1/players/{$player->id}/memberships", ['club_id' => $other->id, 'type' => 'secondary'])
             ->assertCreated();
+    }
+
+    public function test_a_transfer_outside_an_open_window_is_rejected_even_for_a_valid_request(): void
+    {
+        $player = Player::factory()->create(['user_id' => User::factory()->create()->id]);
+        $first = Club::factory()->create();
+        $second = Club::factory()->create();
+        Membership::factory()->for($player)->for($first)->create(); // default state is approved
+        Sanctum::actingAs($player->user);
+
+        $this->postJson("/api/v1/players/{$player->id}/memberships", ['club_id' => $second->id, 'type' => 'secondary'])
+            ->assertStatus(422)->assertJsonPath('message', 'Club transfers are closed. No transfer window is currently scheduled.');
     }
 
     public function test_a_player_cannot_request_membership_for_another_player(): void
@@ -173,5 +206,14 @@ class PlayerTest extends TestCase
     private function userWithRole(Role $role): User
     {
         return User::factory()->create(['status' => 'active'])->assignRole($role->value);
+    }
+
+    private function openTransferWindow(): void
+    {
+        TransferWindow::factory()->create([
+            'opens_at' => now()->subDay(),
+            'closes_at' => now()->addDay(),
+            'created_by' => $this->userWithRole(Role::SuperAdmin)->id,
+        ]);
     }
 }

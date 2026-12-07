@@ -8,7 +8,6 @@ enum PlayerCategory: string
 {
     case Active = 'active';
     case Veteran = 'veteran';
-    case Junior = 'junior';
 
     /**
      * @return list<string>

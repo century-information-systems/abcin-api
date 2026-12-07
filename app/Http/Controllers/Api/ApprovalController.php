@@ -14,14 +14,16 @@ use App\Models\Player;
 use App\Services\ApprovalService;
 use App\Services\PlayerService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 
 /**
- * M5 — Approvals. The queue a Secretary or Super Admin works: pending
- * memberships (a club added someone, or a player asked to join) and pending
- * players (self-registered, not yet ABCIN-approved). `kind` picks which
- * (defaults to membership) — see ApprovalService for why they aren't merged
- * into one paginator.
+ * Approvals. Two different queues, two different policies: pending
+ * memberships (a club added someone, or a player asked to join — decided
+ * by the owning club, or Super Admin) and pending players (self-registered,
+ * not yet ABCIN-verified — decided by Super Admin/Secretary/Technical).
+ * `kind` picks which (defaults to membership) — see ApprovalService for
+ * why they aren't merged into one paginator.
  */
 class ApprovalController extends Controller
 {
@@ -33,17 +35,19 @@ class ApprovalController extends Controller
     /** GET /approvals?kind=membership|player */
     public function index(ListApprovalsRequest $request): JsonResponse
     {
-        Gate::authorize('viewAny', Membership::class);
-
         $data = $request->validated();
 
         if (($data['kind'] ?? 'membership') === 'player') {
+            Gate::authorize('viewAny', Player::class);
+
             $players = $this->approvalService->playerQueue($data);
 
             return $this->paginated($players, PlayerResource::collection($players->items()));
         }
 
-        $memberships = $this->approvalService->membershipQueue($data);
+        Gate::authorize('viewAny', Membership::class);
+
+        $memberships = $this->approvalService->membershipQueue($data, $request->user());
 
         return $this->paginated($memberships, MemberResource::collection($memberships->items()));
     }
@@ -67,11 +71,15 @@ class ApprovalController extends Controller
         );
     }
 
-    /** POST /approvals/players/{player}/approve — shared with PlayerController::approve(). */
-    public function approvePlayer(Player $player): JsonResponse
+    /** POST /approvals/players/{player}/verify — shared with PlayerController::verify(). */
+    public function verifyPlayer(Player $player, Request $request): JsonResponse
     {
-        Gate::authorize('approve', $player);
+        Gate::authorize('verify', $player);
 
-        return $this->ok(new PlayerResource($this->playerService->approve($player)), 'Player approved.');
+        try {
+            return $this->ok(new PlayerResource($this->playerService->verify($player, $request->user())), 'Player verified.');
+        } catch (\InvalidArgumentException $e) {
+            return $this->error($e->getMessage(), 400);
+        }
     }
 }

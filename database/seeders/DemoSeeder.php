@@ -51,7 +51,7 @@ class DemoSeeder extends Seeder
         $lagos = Club::factory()->create([
             'name' => 'Lagos Badminton Club',
             'state' => 'Lagos',
-            'monthly_dues_kobo' => 500000, // ₦5,000 — this club's own dues, M7
+            'dues_amount_kobo' => 500000, // ₦5,000 — this club's own dues, M7
             'user_id' => User::factory()->create([
                 'name' => 'Lagos Badminton Club', 'email' => 'club@abcin.test', 'password' => 'password1', 'status' => 'active',
             ])->assignRole(Role::Club->value)->id,

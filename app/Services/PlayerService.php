@@ -19,6 +19,11 @@ class PlayerService
 {
     use EnforcesMembershipRules;
 
+    public function __construct(
+        private readonly FileStorageService $files,
+        private readonly TransferWindowService $transferWindows,
+    ) {}
+
     /**
      * Create (or claim) the Player profile for a newly registered player
      * account. Runs inside AuthService::register()'s transaction.
@@ -101,6 +106,9 @@ class PlayerService
      */
     public function update(Player $player, array $data): Player
     {
+        $oldPhoto = $player->photo_path;
+        $newPhoto = null;
+
         $player->fill(array_filter([
             'name' => $data['name'] ?? null,
             'phone' => $data['phone'] ?? null,
@@ -112,18 +120,40 @@ class PlayerService
             $player->date_of_birth = $data['date_of_birth'];
         }
 
+        if (isset($data['photo'])) {
+            $player->photo_path = $newPhoto = $this->files->storePublic($data['photo'], "players/{$player->id}");
+        }
+
         $player->save();
+
+        if ($newPhoto) {
+            $this->files->deletePublic($oldPhoto);
+        }
 
         Log::info("Player updated: {$player->id}");
 
         return $player->fresh();
     }
 
-    /** Flips status to active and mints the player code, once, on first approval. */
-    public function approve(Player $player): Player
+    /**
+     * ABCIN (or Technical) confirming who this player actually is — distinct
+     * from a club approving their membership. Requires a NIN on file: an
+     * imported or club-added player has none until they supply one, so they
+     * simply can't be verified until then. Flips status to active and mints
+     * the player code, once, on first verification.
+     *
+     * @throws \InvalidArgumentException
+     */
+    public function verify(Player $player, User $verifier): Player
     {
-        return DB::transaction(function () use ($player) {
+        if (! $player->nin) {
+            throw new \InvalidArgumentException('This player has no NIN on file yet — they must add one before they can be verified.');
+        }
+
+        return DB::transaction(function () use ($player, $verifier) {
             $player->status = 'active';
+            $player->verified_at = now();
+            $player->verified_by = $verifier->id;
 
             if ($player->player_code === null) {
                 $player->player_code = Player::makeCode($player);
@@ -135,7 +165,7 @@ class PlayerService
                 $player->user->forceFill(['status' => 'active'])->save();
             }
 
-            Log::info("Player approved: {$player->id}");
+            Log::info("Player verified: {$player->id} by {$verifier->id}");
 
             return $player->fresh();
         });
@@ -170,7 +200,7 @@ class PlayerService
     public function requestMembership(Player $player, Club $club, MembershipType $type): Membership
     {
         return DB::transaction(function () use ($player, $club, $type) {
-            $this->assertCanJoin($player, $club, $type);
+            $this->assertCanJoin($player, $club, $type, $this->transferWindows);
 
             $membership = $club->memberships()->create([
                 'player_id' => $player->id,

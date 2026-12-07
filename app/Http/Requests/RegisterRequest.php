@@ -37,7 +37,8 @@ class RegisterRequest extends FormRequest
             'club_address' => ['required_if:type,club', 'nullable', 'string', 'max:500'],
             'club_state' => ['nullable', 'string', 'max:100'],
             'logo' => ['nullable', ...UploadRules::image()],
-            'cac_document' => ['required_if:type,club', 'nullable', ...UploadRules::document()],
+            // CAC is optional — some clubs register before incorporating.
+            'cac_document' => ['nullable', ...UploadRules::document()],
             'chairman_name' => ['required_if:type,club', 'nullable', 'string', 'max:255'],
             'chairman_phone' => ['nullable', 'string', 'max:20'],
             'chairman_address' => ['nullable', 'string', 'max:500'],
@@ -67,7 +68,6 @@ class RegisterRequest extends FormRequest
         return [
             'email.unique' => 'An account with this email already exists.',
             'password.numbers' => 'Password must contain at least one number.',
-            'cac_document.required_if' => 'Please upload the club\'s CAC certificate.',
             'logo.max' => 'The logo must not be larger than 2 MB.',
             'cac_document.max' => 'The CAC certificate must not be larger than 5 MB.',
             'cac_document.mimes' => 'The CAC certificate must be a PDF, JPG or PNG file.',

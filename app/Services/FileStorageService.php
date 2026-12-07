@@ -34,6 +34,14 @@ class FileStorageService
         return $file->store($directory, self::PRIVATE_DISK);
     }
 
+    /** For server-generated files (e.g. a dompdf certificate) rather than an upload. */
+    public function putPrivate(string $path, string $contents): string
+    {
+        Storage::disk(self::PRIVATE_DISK)->put($path, $contents);
+
+        return $path;
+    }
+
     public function publicUrl(?string $path): ?string
     {
         return $path === null || $path === '' ? null : Storage::disk(self::PUBLIC_DISK)->url($path);

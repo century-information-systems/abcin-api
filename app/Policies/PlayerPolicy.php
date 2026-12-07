@@ -9,15 +9,22 @@ use App\Models\Player;
 use App\Models\User;
 
 /**
- * A player can read/update only their own record. Super Admin and Secretary
- * can read every player and approve one; only Super Admin can suspend,
- * mirroring ClubPolicy's split between the two admin roles.
+ * A player can read/update only their own record. Super Admin, Secretary,
+ * Financial Secretary (RBAC audit: it previously had no player ability at
+ * all, despite the payment ledger it sees naming players) and Technical can
+ * read every player; only Super Admin, Secretary and Technical can verify
+ * one's identity, and only Super Admin can suspend.
  */
 class PlayerPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->hasAnyRole([Role::SuperAdmin->value, Role::Secretary->value]);
+        return $user->hasAnyRole([
+            Role::SuperAdmin->value,
+            Role::Secretary->value,
+            Role::FinancialSecretary->value,
+            Role::Technical->value,
+        ]);
     }
 
     public function view(User $user, Player $player): bool
@@ -30,10 +37,16 @@ class PlayerPolicy
         return $this->isOwnedBy($user, $player) || $user->hasRole(Role::SuperAdmin->value);
     }
 
-    /** Flips status to active and mints the player code. */
-    public function approve(User $user, Player $player): bool
+    /**
+     * Verifies the player's identity (requires a NIN on file), flips
+     * status to active and mints the player code. Distinct from a club
+     * approving the player's membership (MembershipPolicy::decide) — this
+     * is ABCIN/Technical confirming who the person is, not which club
+     * they belong to.
+     */
+    public function verify(User $user, Player $player): bool
     {
-        return $user->hasAnyRole([Role::SuperAdmin->value, Role::Secretary->value]);
+        return $user->hasAnyRole([Role::SuperAdmin->value, Role::Secretary->value, Role::Technical->value]);
     }
 
     public function changeStatus(User $user, Player $player): bool

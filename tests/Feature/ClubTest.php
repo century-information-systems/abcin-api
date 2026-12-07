@@ -7,7 +7,9 @@ namespace Tests\Feature;
 use App\Enums\Role;
 use App\Models\Club;
 use App\Models\Membership;
+use App\Models\Payment;
 use App\Models\Player;
+use App\Models\TransferWindow;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -59,8 +61,9 @@ class ClubTest extends TestCase
     {
         $this->postJson('/api/v1/auth/register', [
             ...$this->clubPayload(),
-            'club_name' => null, 'cac_document' => null, 'chairman_name' => null,
-        ])->assertStatus(422)->assertJsonValidationErrors(['club_name', 'cac_document', 'chairman_name']);
+            'club_name' => null, 'chairman_name' => null,
+        ])->assertStatus(422)->assertJsonValidationErrors(['club_name', 'chairman_name']);
+        $this->assertDatabaseCount('clubs', 0);
 
         $this->postJson('/api/v1/auth/register', [
             'name' => 'Amina Yusuf', 'email' => 'amina@example.com', 'phone' => '+2348012345678',
@@ -69,6 +72,14 @@ class ClubTest extends TestCase
         ])->assertStatus(201);
 
         $this->assertDatabaseCount('clubs', 0);
+    }
+
+    public function test_cac_document_is_optional_at_registration(): void
+    {
+        $this->postJson('/api/v1/auth/register', [
+            ...$this->clubPayload(),
+            'cac_document' => null,
+        ])->assertStatus(201)->assertJsonPath('data.club.has_cac_document', false);
     }
 
     public function test_uploads_are_validated_for_type_and_size(): void
@@ -234,6 +245,7 @@ class ClubTest extends TestCase
     public function test_a_club_can_add_edit_and_remove_members(): void
     {
         $club = Club::factory()->create();
+        $this->payRegistration($club);
         Sanctum::actingAs($club->user);
 
         $memberId = $this->postJson("/api/v1/clubs/{$club->id}/members", [
@@ -261,6 +273,8 @@ class ClubTest extends TestCase
     {
         $first = Club::factory()->create();
         $second = Club::factory()->create();
+        $this->payRegistration($second);
+        $this->openTransferWindow();
         $player = Player::factory()->create(['email' => 'chidi@example.com']);
         Membership::factory()->for($player)->for($first)->create(); // primary at $first
 
@@ -326,5 +340,23 @@ class ClubTest extends TestCase
     private function userWithRole(Role $role): User
     {
         return User::factory()->create(['status' => 'active'])->assignRole($role->value);
+    }
+
+    /** Clears the "can't add members until registration is paid" gate. */
+    private function payRegistration(Club $club): void
+    {
+        Payment::factory()->registration()->create([
+            'payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id,
+        ]);
+    }
+
+    /** Clears the "club transfers are closed" gate for a player's second club. */
+    private function openTransferWindow(): void
+    {
+        TransferWindow::factory()->create([
+            'opens_at' => now()->subDay(),
+            'closes_at' => now()->addDay(),
+            'created_by' => $this->userWithRole(Role::SuperAdmin)->id,
+        ]);
     }
 }

@@ -15,6 +15,7 @@ use App\Models\Club;
 use App\Models\Player;
 use App\Services\PlayerService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 
 /**
@@ -51,12 +52,16 @@ class PlayerController extends Controller
         return $this->ok(new PlayerResource($this->playerService->update($player, $request->validated())), 'Player updated.');
     }
 
-    /** POST /players/{player}/approve — flips status to active and mints the player code. */
-    public function approve(Player $player): JsonResponse
+    /** POST /players/{player}/verify — confirms identity (requires a NIN), flips status to active, mints the player code. */
+    public function verify(Player $player, Request $request): JsonResponse
     {
-        Gate::authorize('approve', $player);
+        Gate::authorize('verify', $player);
 
-        return $this->ok(new PlayerResource($this->playerService->approve($player)), 'Player approved.');
+        try {
+            return $this->ok(new PlayerResource($this->playerService->verify($player, $request->user())), 'Player verified.');
+        } catch (\InvalidArgumentException $e) {
+            return $this->error($e->getMessage(), 400);
+        }
     }
 
     /** POST /players/{player}/suspend */

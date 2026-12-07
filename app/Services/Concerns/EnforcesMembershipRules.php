@@ -8,6 +8,7 @@ use App\Enums\MembershipStatus;
 use App\Enums\MembershipType;
 use App\Models\Club;
 use App\Models\Player;
+use App\Services\TransferWindowService;
 
 /**
  * The one-primary-club rule (a player has at most one ACTIVE primary and one
@@ -23,7 +24,7 @@ trait EnforcesMembershipRules
     /**
      * @throws \InvalidArgumentException
      */
-    protected function assertCanJoin(Player $player, Club $club, MembershipType $type): void
+    protected function assertCanJoin(Player $player, Club $club, MembershipType $type, ?TransferWindowService $windows = null): void
     {
         $alreadyAtThisClub = $player->memberships()
             ->where('club_id', $club->id)
@@ -32,6 +33,19 @@ trait EnforcesMembershipRules
 
         if ($alreadyAtThisClub) {
             throw new \InvalidArgumentException('This player is already a member of this club.');
+        }
+
+        // A player's FIRST club is never a "transfer" — only gate it once
+        // they already belong somewhere (adding/changing a club from there).
+        $hasExistingClub = $player->memberships()->where('status', '!=', MembershipStatus::Rejected)->exists();
+
+        if ($windows && $hasExistingClub && ! $windows->isOpen()) {
+            $next = $windows->next();
+            $message = $next
+                ? "Club transfers are closed. The next window opens {$next->opens_at->format('d M Y')}."
+                : 'Club transfers are closed. No transfer window is currently scheduled.';
+
+            throw new \InvalidArgumentException($message);
         }
 
         $this->assertTypeFree($player, $type);

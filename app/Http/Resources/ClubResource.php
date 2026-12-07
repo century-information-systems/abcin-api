@@ -35,7 +35,8 @@ class ClubResource extends JsonResource
             'members_count' => $this->whenCounted('members_count'),
             'officials' => ClubOfficialResource::collection($this->whenLoaded('officials')),
             // M7 — kobo, null/0 means dues are off for this club's players.
-            'monthly_dues_kobo' => $this->monthly_dues_kobo,
+            'dues_amount_kobo' => $this->dues_amount_kobo,
+            'dues_cadence' => $this->dues_cadence->value,
             'registration_fee_paid' => app(PaymentService::class)->hasPaidRegistration($this->resource),
             'renewal_due_at' => app(PaymentService::class)->renewalDueDate($this->resource)?->toDateString(),
             'created_at' => $this->created_at?->toISOString(),

@@ -9,9 +9,11 @@ use App\Models\Payment;
 use App\Models\User;
 
 /**
- * A payer (Club or Player) only ever creates and views their own payments.
- * Deciding a pending bank transfer — like deciding a membership in M5 — is
- * ABCIN's call only: Super Admin or Financial Secretary, never the payer.
+ * A payer (Club or Player) only ever creates, views and verifies their own
+ * payments. Super Admin/Financial Secretary see the whole ledger and can
+ * also trigger a verify (e.g. chasing up a stuck payment on a club's
+ * behalf) — there is nothing left for them to "decide" the way a bank
+ * transfer confirmation used to be; Paystack is the only method now.
  */
 class PaymentPolicy
 {
@@ -30,8 +32,8 @@ class PaymentPolicy
         return $user->hasAnyRole([Role::Club->value, Role::Player->value]);
     }
 
-    public function confirm(User $user, Payment $payment): bool
+    public function verify(User $user, Payment $payment): bool
     {
-        return $this->viewAny($user);
+        return $this->view($user, $payment);
     }
 }

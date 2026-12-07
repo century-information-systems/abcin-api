@@ -31,8 +31,8 @@ class PaymentResource extends JsonResource
                 'id' => $this->payable?->id,
                 'name' => $this->payable?->name,
             ],
-            'confirmed_by' => $this->confirmedBy?->name,
-            'confirmed_at' => $this->confirmed_at?->toISOString(),
+            'has_certificate' => $this->certificate_path !== null,
+            'completed_at' => $this->completed_at?->toISOString(),
             'created_at' => $this->created_at?->toISOString(),
         ];
     }

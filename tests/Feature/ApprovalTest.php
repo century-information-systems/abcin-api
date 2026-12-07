@@ -29,24 +29,40 @@ class ApprovalTest extends TestCase
 
     // --- Access control -----------------------------------------------------
 
-    public function test_a_club_cannot_approve_or_reject_its_own_membership(): void
+    public function test_a_club_can_decide_its_own_membership_but_not_another_clubs(): void
     {
         $club = Club::factory()->create();
-        $membership = Membership::factory()->pending()->for($club)->create();
+        $other = Club::factory()->create();
+        $mine = Membership::factory()->pending()->for($club)->create();
+        $theirs = Membership::factory()->pending()->for($other)->create();
         Sanctum::actingAs($club->user);
 
-        $this->getJson('/api/v1/approvals')->assertForbidden();
-        $this->postJson("/api/v1/approvals/memberships/{$membership->id}/approve")->assertForbidden();
-        $this->postJson("/api/v1/approvals/memberships/{$membership->id}/reject", ['reason' => 'x'])->assertForbidden();
+        // Its own queue, scoped — never sees another club's pending row.
+        $this->getJson('/api/v1/approvals')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $mine->id);
 
-        $this->assertSame(MembershipStatus::Pending, $membership->fresh()->status);
+        $this->postJson("/api/v1/approvals/memberships/{$theirs->id}/approve")->assertForbidden();
+        $this->postJson("/api/v1/approvals/memberships/{$theirs->id}/reject", ['reason' => 'x'])->assertForbidden();
+        $this->assertSame(MembershipStatus::Pending, $theirs->fresh()->status);
+
+        $this->postJson("/api/v1/approvals/memberships/{$mine->id}/approve")
+            ->assertOk()->assertJsonPath('data.status', 'approved');
     }
 
-    public function test_secretary_can_approve_and_reject_memberships(): void
+    public function test_deciding_a_membership_twice_is_rejected(): void
+    {
+        $membership = Membership::factory()->pending()->create();
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $this->postJson("/api/v1/approvals/memberships/{$membership->id}/approve")->assertOk();
+        $this->postJson("/api/v1/approvals/memberships/{$membership->id}/approve")
+            ->assertStatus(400)->assertJsonPath('message', 'This request has already been decided.');
+    }
+
+    public function test_super_admin_can_approve_and_reject_any_clubs_memberships(): void
     {
         $approve = Membership::factory()->pending()->create();
         $reject = Membership::factory()->pending()->create();
-        Sanctum::actingAs($this->userWithRole(Role::Secretary));
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
 
         $this->postJson("/api/v1/approvals/memberships/{$approve->id}/approve")
             ->assertOk()->assertJsonPath('data.status', 'approved');
@@ -59,6 +75,20 @@ class ApprovalTest extends TestCase
 
         // Rejected rows are kept, not deleted.
         $this->assertDatabaseHas('memberships', ['id' => $reject->id, 'status' => 'rejected']);
+    }
+
+    /**
+     * Deciding moved from Secretary to the owning club + Super Admin only —
+     * a deliberate change: the club decides who belongs to it, not ABCIN's
+     * general support role. Secretary keeps read access to the queue.
+     */
+    public function test_secretary_can_view_the_queue_but_can_no_longer_decide_it(): void
+    {
+        $membership = Membership::factory()->pending()->create();
+        Sanctum::actingAs($this->userWithRole(Role::Secretary));
+
+        $this->getJson('/api/v1/approvals')->assertOk();
+        $this->postJson("/api/v1/approvals/memberships/{$membership->id}/approve")->assertForbidden();
     }
 
     public function test_rejecting_a_membership_requires_a_reason(): void
@@ -110,6 +140,18 @@ class ApprovalTest extends TestCase
         $this->getJson("/api/v1/approvals?club_id={$club->id}")->assertOk()->assertJsonCount(2, 'data');
     }
 
+    public function test_a_clubs_own_queue_ignores_a_club_id_filter_and_only_ever_shows_its_own(): void
+    {
+        $club = Club::factory()->create();
+        $other = Club::factory()->create();
+        Membership::factory()->pending()->for($club)->create();
+        Membership::factory()->pending()->for($other)->create();
+        Sanctum::actingAs($club->user);
+
+        // Even asking for the other club's id explicitly stays scoped to its own.
+        $this->getJson("/api/v1/approvals?club_id={$other->id}")->assertOk()->assertJsonCount(1, 'data');
+    }
+
     public function test_the_player_queue_is_separate_from_the_membership_queue(): void
     {
         Player::factory()->create(['status' => 'pending']);
@@ -121,12 +163,12 @@ class ApprovalTest extends TestCase
         $this->getJson('/api/v1/approvals?kind=membership')->assertOk()->assertJsonCount(1, 'data');
     }
 
-    public function test_approving_a_player_through_approvals_mints_the_code_the_same_as_players_endpoint(): void
+    public function test_verifying_a_player_through_approvals_mints_the_code_the_same_as_players_endpoint(): void
     {
-        $player = Player::factory()->create(['status' => 'pending']);
+        $player = Player::factory()->create(['status' => 'pending', 'nin' => '12345678901']);
         Sanctum::actingAs($this->userWithRole(Role::Secretary));
 
-        $this->postJson("/api/v1/approvals/players/{$player->id}/approve")
+        $this->postJson("/api/v1/approvals/players/{$player->id}/verify")
             ->assertOk()
             ->assertJsonPath('data.status', 'active')
             ->assertJsonPath('data.player_code', fn ($code) => $code !== null);

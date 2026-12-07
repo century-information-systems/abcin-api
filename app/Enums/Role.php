@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Enums;
 
 /**
- * The six ABCIN user roles (see §2 "Roles & Permissions" in the Requirements doc).
+ * The seven ABCIN user roles (see §2 "Roles & Permissions" in the
+ * Requirements doc). Technical was added post-M7: tournaments & match
+ * results, rankings, and verifying a player's identity.
  *
  * Backed by Spatie\Permission\Models\Role rows with these exact names —
  * RoleSeeder creates one Spatie role per case below.
@@ -18,6 +20,7 @@ enum Role: string
     case FinancialSecretary = 'financial_secretary';
     case Club = 'club';
     case Player = 'player';
+    case Technical = 'technical';
 
     /**
      * @return list<string>
@@ -36,6 +39,7 @@ enum Role: string
             self::FinancialSecretary => 'Financial Secretary',
             self::Club => 'Club',
             self::Player => 'Player',
+            self::Technical => 'Technical',
         };
     }
 }

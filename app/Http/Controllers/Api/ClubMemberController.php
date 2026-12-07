@@ -35,7 +35,7 @@ class ClubMemberController extends Controller
     /** POST /clubs/{club}/members */
     public function store(StoreMemberRequest $request, Club $club): JsonResponse
     {
-        Gate::authorize('manageMembers', $club);
+        Gate::authorize('addMembers', $club);
 
         try {
             return $this->created(new MemberResource($this->clubService->addMember($club, $request->validated())), 'Member added.');

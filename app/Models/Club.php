@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Enums\ClubStatus;
+use App\Enums\DuesCadence;
 use App\Enums\OfficialRole;
 use App\Services\ClubService;
 use App\Services\FileStorageService;
@@ -33,7 +34,8 @@ class Club extends Model
         'chairman_name',
         'registration_date',
         'status',
-        'monthly_dues_kobo',
+        'dues_amount_kobo',
+        'dues_cadence',
     ];
 
     protected function casts(): array
@@ -41,6 +43,7 @@ class Club extends Model
         return [
             'registration_date' => 'date',
             'status' => ClubStatus::class,
+            'dues_cadence' => DuesCadence::class,
         ];
     }
 
