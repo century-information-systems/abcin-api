@@ -32,6 +32,8 @@ class UpdateClubRequest extends FormRequest
             'chairman_name' => ['sometimes', 'required', 'string', 'max:255'],
             'logo' => ['sometimes', ...UploadRules::image()],
             'cac_document' => ['sometimes', ...UploadRules::document()],
+            // M7 — kobo; 0 turns dues off for this club's players.
+            'monthly_dues_kobo' => ['sometimes', 'integer', 'min:0'],
         ];
     }
 }

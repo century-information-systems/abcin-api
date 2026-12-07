@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
@@ -32,6 +33,7 @@ class Club extends Model
         'chairman_name',
         'registration_date',
         'status',
+        'monthly_dues_kobo',
     ];
 
     protected function casts(): array
@@ -92,6 +94,12 @@ class Club extends Model
     public function memberships(): HasMany
     {
         return $this->hasMany(Membership::class);
+    }
+
+    /** M7 — registration/renewal fees this club paid, plus every player_dues paid to it. */
+    public function payments(): MorphMany
+    {
+        return $this->morphMany(Payment::class, 'payable');
     }
 
     public function isOwnedBy(User $user): bool

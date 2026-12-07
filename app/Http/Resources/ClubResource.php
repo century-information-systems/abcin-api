@@ -6,6 +6,7 @@ namespace App\Http\Resources;
 
 use App\Models\Club;
 use App\Services\FileStorageService;
+use App\Services\PaymentService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -33,6 +34,10 @@ class ClubResource extends JsonResource
             'has_cac_document' => $this->cac_document_path !== null,
             'members_count' => $this->whenCounted('members_count'),
             'officials' => ClubOfficialResource::collection($this->whenLoaded('officials')),
+            // M7 — kobo, null/0 means dues are off for this club's players.
+            'monthly_dues_kobo' => $this->monthly_dues_kobo,
+            'registration_fee_paid' => app(PaymentService::class)->hasPaidRegistration($this->resource),
+            'renewal_due_at' => app(PaymentService::class)->renewalDueDate($this->resource)?->toDateString(),
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
         ];

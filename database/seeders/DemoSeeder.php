@@ -8,6 +8,8 @@ use App\Enums\Role;
 use App\Models\Club;
 use App\Models\Membership;
 use App\Models\NewsArticle;
+use App\Models\Payment;
+use App\Models\Player;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Storage;
@@ -49,13 +51,21 @@ class DemoSeeder extends Seeder
         $lagos = Club::factory()->create([
             'name' => 'Lagos Badminton Club',
             'state' => 'Lagos',
+            'monthly_dues_kobo' => 500000, // ₦5,000 — this club's own dues, M7
             'user_id' => User::factory()->create([
                 'name' => 'Lagos Badminton Club', 'email' => 'club@abcin.test', 'password' => 'password1', 'status' => 'active',
             ])->assignRole(Role::Club->value)->id,
         ]);
-        Membership::factory()->count(6)->for($lagos)->create();
+        $members = Membership::factory()->count(6)->for($lagos)->create();
         Membership::factory()->count(2)->pending()->for($lagos)->create();
 
+        // M7 — a paid registration (so Lagos's dashboard isn't stuck behind
+        // the registration-fee gate) plus one player's dues paid to it.
+        Payment::factory()->registration()->create(['club_id' => $lagos->id, 'payable_type' => Club::class, 'payable_id' => $lagos->id]);
+        Payment::factory()->create(['club_id' => $lagos->id, 'payable_type' => Player::class, 'payable_id' => $members->first()->player_id]);
+
+        // Abuja intentionally leaves dues off, to exercise "a club with dues
+        // off charges its members nothing" in M7's player-dues flow.
         Club::factory()->create(['name' => 'Abuja Shuttlers Club', 'state' => 'Abuja (FCT)']);
         Club::factory()->pending()->create(['name' => 'Kano Smashers', 'state' => 'Kano']);
     }

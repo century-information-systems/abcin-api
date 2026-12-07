@@ -30,7 +30,10 @@ class ClubService
      */
     private ?int $pendingClubId = null;
 
-    public function __construct(private readonly FileStorageService $files) {}
+    public function __construct(
+        private readonly FileStorageService $files,
+        private readonly PaymentService $paymentService,
+    ) {}
 
     /**
      * Create the club, its chairman and any extra officials for a newly
@@ -134,6 +137,9 @@ class ClubService
                     'name' => $data['name'] ?? null,
                     'address' => $data['address'] ?? null,
                     'chairman_name' => $data['chairman_name'] ?? null,
+                    // M7 — the club's own monthly due for its players; 0 (not
+                    // omitted) means "dues off", so this must survive the filter.
+                    'monthly_dues_kobo' => $data['monthly_dues_kobo'] ?? null,
                 ], fn ($value) => $value !== null));
 
                 if (array_key_exists('state', $data)) {
@@ -174,8 +180,18 @@ class ClubService
         return $club->fresh(['officials']);
     }
 
+    /**
+     * @throws \InvalidArgumentException if a pending club hasn't paid M7's registration fee yet
+     */
     public function approve(Club $club): Club
     {
+        // Only gate first-time activation — this method also reinstates an
+        // already-registered club from `suspended`, which doesn't owe the
+        // registration fee again.
+        if ($club->status === ClubStatus::Pending && ! $this->paymentService->hasPaidRegistration($club)) {
+            throw new \InvalidArgumentException('The club has not paid its registration fee yet.');
+        }
+
         return DB::transaction(function () use ($club) {
             $club->update(['status' => ClubStatus::Active]);
 
