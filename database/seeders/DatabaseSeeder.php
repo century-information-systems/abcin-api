@@ -25,9 +25,13 @@ class DatabaseSeeder extends Seeder
         // (see AuthService::devOtpCodeFor for the one check that stays
         // local-only: dev_otp, which must never leak outside a dev's own
         // machine, is a different and much narrower concern than "is there
-        // fixture data in this database").
+        // fixture data in this database"). Must run before AbcinRosterSeeder
+        // — DemoSeeder only creates its demo club login when no club exists
+        // yet, and the real roster brings 270+ of them.
         if (app()->environment(['local', 'staging'])) {
             $this->call(DemoSeeder::class);
         }
+
+        $this->call(AbcinRosterSeeder::class);
     }
 }

@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ImportPlayersRequest;
 use App\Http\Requests\StoreMemberRequest;
 use App\Http\Requests\UpdateMemberRequest;
 use App\Http\Resources\MemberResource;
 use App\Models\Club;
 use App\Models\Membership;
 use App\Services\ClubService;
+use App\Services\PlayerImportService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Gate;
 
@@ -20,7 +22,10 @@ use Illuminate\Support\Facades\Gate;
  */
 class ClubMemberController extends Controller
 {
-    public function __construct(private readonly ClubService $clubService) {}
+    public function __construct(
+        private readonly ClubService $clubService,
+        private readonly PlayerImportService $playerImport,
+    ) {}
 
     /** GET /clubs/{club}/members */
     public function index(Club $club): JsonResponse
@@ -42,6 +47,22 @@ class ClubMemberController extends Controller
         } catch (\InvalidArgumentException $e) {
             return $this->error($e->getMessage(), 422);
         }
+    }
+
+    /**
+     * POST /clubs/{club}/members/import — a club bulk-uploading its own
+     * roster. The sheet's own club columns are ignored; every row is
+     * attached to this club as a primary member. Gated the same as a
+     * single add (`addMembers`) — a club can't add members until its
+     * registration fee is paid, import or not.
+     */
+    public function import(ImportPlayersRequest $request, Club $club): JsonResponse
+    {
+        Gate::authorize('addMembers', $club);
+
+        $report = $this->playerImport->importFromFile($request->file('file')->getRealPath(), $club);
+
+        return $this->ok($report, 'Import complete.');
     }
 
     /** PATCH /clubs/{club}/members/{membership} */

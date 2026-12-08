@@ -54,6 +54,12 @@ class PlayerPolicy
         return $user->hasRole(Role::SuperAdmin->value);
     }
 
+    /** Bulk roster upload naming any club — Super Admin/Secretary only. */
+    public function import(User $user): bool
+    {
+        return $user->hasAnyRole([Role::SuperAdmin->value, Role::Secretary->value]);
+    }
+
     private function isOwnedBy(User $user, Player $player): bool
     {
         return $player->user_id !== null && $player->user_id === $user->id;

@@ -17,6 +17,9 @@ final class UploadRules
     /** CAC certificate / ID documents: PDF or image, max 5 MB. */
     public const DOCUMENT_MAX_KB = 5120;
 
+    /** Bulk player import sheets: Excel or CSV, max 5 MB. */
+    public const SPREADSHEET_MAX_KB = 5120;
+
     /**
      * @return list<string>
      */
@@ -31,5 +34,13 @@ final class UploadRules
     public static function document(): array
     {
         return ['file', 'mimes:pdf,jpg,jpeg,png', 'max:'.self::DOCUMENT_MAX_KB];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function spreadsheet(): array
+    {
+        return ['file', 'mimes:xlsx,xls,csv,txt', 'max:'.self::SPREADSHEET_MAX_KB];
     }
 }

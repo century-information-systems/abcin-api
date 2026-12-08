@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Enums\MembershipType;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ImportPlayersRequest;
 use App\Http\Requests\ListPlayersRequest;
 use App\Http\Requests\RequestMembershipRequest;
 use App\Http\Requests\UpdatePlayerRequest;
@@ -13,6 +14,7 @@ use App\Http\Resources\MemberResource;
 use App\Http\Resources\PlayerResource;
 use App\Models\Club;
 use App\Models\Player;
+use App\Services\PlayerImportService;
 use App\Services\PlayerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,7 +26,10 @@ use Illuminate\Support\Facades\Gate;
  */
 class PlayerController extends Controller
 {
-    public function __construct(private readonly PlayerService $playerService) {}
+    public function __construct(
+        private readonly PlayerService $playerService,
+        private readonly PlayerImportService $playerImport,
+    ) {}
 
     /** GET /players — Super Admin / Secretary listing (search, status, category, club, paginated). */
     public function index(ListPlayersRequest $request): JsonResponse
@@ -70,6 +75,21 @@ class PlayerController extends Controller
         Gate::authorize('changeStatus', $player);
 
         return $this->ok(new PlayerResource($this->playerService->suspend($player)), 'Player suspended.');
+    }
+
+    /**
+     * POST /players/import — an admin bulk-uploading any club's roster,
+     * using the sheet's own PRIMARY CLUB / SECONDARY CLUB columns. An
+     * unmatched club name is created as a pending, unclaimed club rather
+     * than losing the row.
+     */
+    public function import(ImportPlayersRequest $request): JsonResponse
+    {
+        Gate::authorize('import', Player::class);
+
+        $report = $this->playerImport->importFromFile($request->file('file')->getRealPath());
+
+        return $this->ok($report, 'Import complete.');
     }
 
     /** POST /players/{player}/memberships — the player asking to join a club. */

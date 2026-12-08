@@ -25,6 +25,7 @@ Route::middleware('auth:sanctum')->prefix('clubs')->group(function () {
 
         Route::get('{club}/members', [ClubMemberController::class, 'index']);
         Route::post('{club}/members', [ClubMemberController::class, 'store']);
+        Route::post('{club}/members/import', [ClubMemberController::class, 'import']);
         Route::patch('{club}/members/{membership}', [ClubMemberController::class, 'update']);
         Route::delete('{club}/members/{membership}', [ClubMemberController::class, 'destroy']);
     });

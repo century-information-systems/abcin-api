@@ -28,6 +28,6 @@ Route::prefix('v1')->group(function () {
     require __DIR__.'/api/news.php'; // M8
     // M9 — require __DIR__.'/api/rankings.php';
     // M10 — require __DIR__.'/api/tournaments.php';
-    // M11 — require __DIR__.'/api/admin.php';
+    require __DIR__.'/api/admin.php'; // transfer windows, brought forward from M11
     // M12 — require __DIR__.'/api/notifications.php';
 });
