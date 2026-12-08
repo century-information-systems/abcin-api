@@ -20,8 +20,9 @@ class LoginRequest extends FormRequest
     public function rules(): array
     {
         return [
-            // Email for now — club ID login lands with M3. One account =
-            // one role (Spatie), so there's no "type" to disambiguate: the
+            // Email or phone — a user who registered with no email (it's
+            // optional) has only phone to sign in with. One account = one
+            // role (Spatie), so there's no "type" to disambiguate: the
             // Figma login is a single generic form, not a Club/Player
             // toggle (that split only exists on Register, where it picks
             // which kind of account to create).
@@ -36,7 +37,7 @@ class LoginRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'identifier.required' => 'Enter your email address.',
+            'identifier.required' => 'Enter your email address or phone number.',
         ];
     }
 }

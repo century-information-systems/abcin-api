@@ -24,8 +24,12 @@ class AuthService
     ) {}
 
     /**
-     * Create the User and its role assignment, then issue an OTP. For a
-     * Club registration the club, its chairman and any other officials are
+     * Create the User and its role assignment, then issue an OTP — unless
+     * no email was given, in which case there's nowhere to send a code, so
+     * the account is activated immediately instead of sitting pending
+     * verification forever. Phone is always required, so every account
+     * still has at least one identifier to log in with. For a Club
+     * registration the club, its chairman and any other officials are
      * created in the same transaction (M3); for a Player registration the
      * Player profile is created the same way (M4) — if anything fails, the
      * uploaded files (club only) are deleted too so no orphans are left
@@ -41,7 +45,7 @@ class AuthService
             return DB::transaction(function () use ($data) {
                 $user = User::create([
                     'name' => $data['name'],
-                    'email' => $data['email'],
+                    'email' => $data['email'] ?? null,
                     'phone' => $data['phone'],
                     'password' => Hash::make($data['password']),
                     'status' => 'pending',
@@ -57,7 +61,12 @@ class AuthService
 
                 Log::info("User registered: {$user->id} ({$data['type']})");
 
-                $this->issueAndSendOtp($user->fresh());
+                if ($user->email) {
+                    $this->issueAndSendOtp($user->fresh());
+                } else {
+                    $user->forceFill(['status' => 'active'])->save();
+                    Log::info("User activated without OTP (no email on file): {$user->id}");
+                }
 
                 return $user->fresh(['club', 'player']);
             });
@@ -72,12 +81,14 @@ class AuthService
      * One account = one role — the login form itself is generic (no
      * Club/Player toggle, per the Figma design); the account's own role
      * (assigned at Register) is what the client uses to route after login.
+     * The identifier matches either email or phone — a user who registered
+     * with no email has no other way in.
      *
      * @throws \InvalidArgumentException
      */
     public function login(string $identifier, string $password): array
     {
-        $user = User::where('email', $identifier)->first();
+        $user = User::where('email', $identifier)->orWhere('phone', $identifier)->first();
 
         if (! $user || ! Hash::check($password, $user->password)) {
             throw new \InvalidArgumentException('These credentials do not match our records.');
@@ -121,9 +132,16 @@ class AuthService
         });
     }
 
+    /**
+     * @throws \InvalidArgumentException
+     */
     public function resendOtp(int $userId): User
     {
         $user = User::findOrFail($userId);
+
+        if (! $user->email) {
+            throw new \InvalidArgumentException('This account has no email on file — there is no code to resend.');
+        }
 
         $this->issueAndSendOtp($user);
 

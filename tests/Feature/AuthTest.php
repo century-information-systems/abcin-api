@@ -47,6 +47,69 @@ class AuthTest extends TestCase
         $this->assertDatabaseCount('otps', 1);
     }
 
+    public function test_registering_with_no_email_activates_immediately_and_sends_no_otp(): void
+    {
+        Mail::fake();
+
+        $response = $this->postJson('/api/v1/auth/register', [
+            'name' => 'Bashir Lawal',
+            'phone' => '+2348099998888',
+            'password' => 'password1',
+            'password_confirmation' => 'password1',
+            'type' => 'player',
+            'nin' => '10987654321',
+        ]);
+
+        $response->assertStatus(201)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.status', 'active')
+            ->assertJsonPath('message', 'Registered. You can log in now.');
+
+        $this->assertDatabaseHas('users', ['phone' => '+2348099998888', 'email' => null, 'status' => 'active']);
+        $this->assertDatabaseCount('otps', 0);
+        Mail::assertNothingQueued();
+
+        $login = $this->postJson('/api/v1/auth/login', [
+            'identifier' => '+2348099998888',
+            'password' => 'password1',
+        ]);
+
+        $login->assertStatus(200)->assertJsonStructure(['data' => ['token', 'user']]);
+    }
+
+    public function test_an_email_registered_user_can_also_log_in_with_their_phone(): void
+    {
+        $this->postJson('/api/v1/auth/register', $this->registrationPayload());
+        $user = User::where('email', 'amina@example.com')->firstOrFail();
+        $otp = Otp::where('user_id', $user->id)->latest()->firstOrFail();
+        $this->postJson('/api/v1/auth/otp/verify', ['user_id' => $user->id, 'code' => $otp->code]);
+
+        $login = $this->postJson('/api/v1/auth/login', [
+            'identifier' => '+2348012345678',
+            'password' => 'password1',
+        ]);
+
+        $login->assertStatus(200)->assertJsonStructure(['data' => ['token', 'user']]);
+    }
+
+    public function test_resending_an_otp_for_a_no_email_account_is_rejected(): void
+    {
+        $this->postJson('/api/v1/auth/register', [
+            'name' => 'Bashir Lawal',
+            'phone' => '+2348099998888',
+            'password' => 'password1',
+            'password_confirmation' => 'password1',
+            'type' => 'player',
+            'nin' => '10987654321',
+        ]);
+        $user = User::where('phone', '+2348099998888')->firstOrFail();
+
+        $response = $this->postJson('/api/v1/auth/otp/resend', ['user_id' => $user->id]);
+
+        $response->assertStatus(400)
+            ->assertJsonPath('message', 'This account has no email on file — there is no code to resend.');
+    }
+
     public function test_login_is_rejected_before_otp_verification(): void
     {
         $this->postJson('/api/v1/auth/register', $this->registrationPayload());

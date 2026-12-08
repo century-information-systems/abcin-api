@@ -42,7 +42,7 @@ class PlayerService
      */
     public function createForUser(User $user, array $data): Player
     {
-        $existing = $data['email']
+        $existing = ($data['email'] ?? null)
             ? Player::whereNull('user_id')->where('email', $data['email'])->first()
             : null;
 
@@ -64,7 +64,7 @@ class PlayerService
         $player = Player::create([
             'user_id' => $user->id,
             'name' => $data['name'],
-            'email' => $data['email'],
+            'email' => $data['email'] ?? null,
             'phone' => $data['phone'] ?? null,
             'gender' => $data['gender'] ?? null,
             'date_of_birth' => $data['date_of_birth'] ?? null,

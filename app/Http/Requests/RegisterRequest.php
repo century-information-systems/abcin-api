@@ -26,7 +26,11 @@ class RegisterRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')],
+            // Optional — phone (required below) is always on file, so every
+            // account still has at least one identifier to log in with. No
+            // email means no OTP: AuthService::register() activates such an
+            // account immediately instead of leaving it pending verification.
+            'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')],
             'phone' => ['required', 'string', 'max:20'],
             'password' => ['required', 'confirmed', Password::min(8)->numbers()],
             'type' => ['required', Rule::in(['club', 'player'])],

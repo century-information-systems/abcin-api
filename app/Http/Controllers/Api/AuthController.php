@@ -27,9 +27,13 @@ class AuthController extends Controller
         try {
             $user = $this->authService->register($request->validated());
 
+            $message = $user->status === 'active'
+                ? 'Registered. You can log in now.'
+                : 'Registered. Check your email for a verification code.';
+
             return response()->json([
                 'success' => true,
-                'message' => 'Registered. Check your email for a verification code.',
+                'message' => $message,
                 'data' => new UserResource($user),
                 'dev_otp' => $this->authService->devOtpCodeFor($user),
             ], 201);
@@ -99,6 +103,8 @@ class AuthController extends Controller
                 'message' => 'A new code has been sent.',
                 'dev_otp' => $this->authService->devOtpCodeFor($user),
             ]);
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 400);
         } catch (\Exception $e) {
             Log::error('Failed to resend OTP: '.$e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
