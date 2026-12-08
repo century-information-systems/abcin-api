@@ -23,7 +23,7 @@ Route::prefix('v1')->group(function () {
     require __DIR__.'/api/clubs.php'; // M3
     require __DIR__.'/api/players.php'; // M4
     require __DIR__.'/api/approvals.php'; // M5
-    // M6 — require __DIR__.'/api/coordinators.php';
+    require __DIR__.'/api/coordinators.php'; // M6
     require __DIR__.'/api/payments.php'; // M7
     require __DIR__.'/api/news.php'; // M8
     // M9 — require __DIR__.'/api/rankings.php';
