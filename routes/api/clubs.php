@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Http\Controllers\Api\ClubController;
 use App\Http\Controllers\Api\ClubMemberController;
+use App\Http\Controllers\Api\ClubOfficialController;
 use Illuminate\Support\Facades\Route;
 
 // M3 — Clubs. Registration is POST /auth/register with type=club.
@@ -22,6 +23,12 @@ Route::middleware('auth:sanctum')->prefix('clubs')->group(function () {
 
     Route::scopeBindings()->group(function () {
         Route::get('{club}/officials/{official}/media/id-document/base64', [ClubController::class, 'officialIdDocument']);
+
+        // CR-12 — excos beyond the chairman captured at registration.
+        Route::get('{club}/officials', [ClubOfficialController::class, 'index']);
+        Route::post('{club}/officials', [ClubOfficialController::class, 'store']);
+        Route::patch('{club}/officials/{official}', [ClubOfficialController::class, 'update']);
+        Route::delete('{club}/officials/{official}', [ClubOfficialController::class, 'destroy']);
 
         Route::get('{club}/members', [ClubMemberController::class, 'index']);
         Route::post('{club}/members', [ClubMemberController::class, 'store']);

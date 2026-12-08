@@ -20,6 +20,7 @@ Route::prefix('v1')->group(function () {
     require __DIR__.'/api/health.php';
 
     require __DIR__.'/api/auth.php';
+    require __DIR__.'/api/public.php'; // CR-11 — public clubs directory
     require __DIR__.'/api/clubs.php'; // M3
     require __DIR__.'/api/players.php'; // M4
     require __DIR__.'/api/approvals.php'; // M5

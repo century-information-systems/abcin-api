@@ -9,6 +9,7 @@ use App\Enums\MembershipStatus;
 use App\Enums\MembershipType;
 use App\Enums\OfficialRole;
 use App\Models\Club;
+use App\Models\ClubOfficial;
 use App\Models\Membership;
 use App\Models\Player;
 use App\Models\User;
@@ -324,6 +325,93 @@ class ClubService
         $membership->delete();
 
         Log::info("Member removed: membership {$membership->id} from club {$membership->club_id}");
+    }
+
+    // --- CR-11: public clubs list -----------------------------------------
+
+    /**
+     * Active clubs only — a pending or suspended club has no business
+     * being visible to a logged-out visitor.
+     *
+     * @param  array{search?: string|null, state?: string|null, per_page?: int|null}  $filters
+     */
+    public function publicList(array $filters): LengthAwarePaginator
+    {
+        return Club::query()
+            ->where('status', ClubStatus::Active)
+            ->withCount(['memberships as members_count' => fn ($q) => $q->where('status', '!=', MembershipStatus::Rejected)])
+            ->when($filters['search'] ?? null, fn ($q, $search) => $q->where('name', 'like', "%{$search}%"))
+            ->when($filters['state'] ?? null, fn ($q, $state) => $q->where('state', $state))
+            ->orderBy('name')
+            ->paginate($filters['per_page'] ?? 20);
+    }
+
+    public function publicShow(int $id): Club
+    {
+        return Club::where('status', ClubStatus::Active)
+            ->withCount(['memberships as members_count' => fn ($q) => $q->where('status', '!=', MembershipStatus::Rejected)])
+            ->with(['officials' => fn ($q) => $q->where('show_publicly', true)->orderBy('sort_order')])
+            ->findOrFail($id);
+    }
+
+    // --- CR-12: club excos --------------------------------------------------
+
+    /**
+     * @param  array<string, mixed>  $data  validated StoreClubOfficialRequest data
+     */
+    public function addOfficial(Club $club, array $data): ClubOfficial
+    {
+        $folder = self::folder($club).'/officials';
+
+        $official = $club->officials()->create([
+            'name' => $data['name'],
+            'role' => $data['role'],
+            'title' => $data['title'] ?? null,
+            'phone' => $data['phone'] ?? null,
+            'address' => $data['address'] ?? null,
+            'sort_order' => $data['sort_order'] ?? 0,
+            'show_publicly' => $data['show_publicly'] ?? true,
+            'photo_path' => $this->storeIfPresent($data['photo'] ?? null, $folder, public: true),
+        ]);
+
+        Log::info("Club official added: {$official->id} to club {$club->id}");
+
+        return $official;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data  validated UpdateClubOfficialRequest data
+     */
+    public function updateOfficial(ClubOfficial $official, array $data): ClubOfficial
+    {
+        $oldPhoto = $official->photo_path;
+        $newPhotoPath = null;
+
+        $official->fill(array_intersect_key($data, array_flip(['name', 'role', 'title', 'phone', 'address', 'sort_order', 'show_publicly'])));
+
+        if (isset($data['photo'])) {
+            $folder = self::folder($official->club).'/officials';
+            $official->photo_path = $newPhotoPath = $this->files->storePublic($data['photo'], $folder);
+        }
+
+        $official->save();
+
+        if ($newPhotoPath !== null) {
+            $this->files->deletePublic($oldPhoto);
+        }
+
+        Log::info("Club official updated: {$official->id}");
+
+        return $official->fresh();
+    }
+
+    public function removeOfficial(ClubOfficial $official): void
+    {
+        $photo = $official->photo_path;
+        $official->delete();
+        $this->files->deletePublic($photo);
+
+        Log::info("Club official removed: {$official->id} from club {$official->club_id}");
     }
 
     private function storeIfPresent(?UploadedFile $file, string $directory, bool $public = false): ?string

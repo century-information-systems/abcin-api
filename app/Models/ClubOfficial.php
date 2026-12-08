@@ -14,15 +14,20 @@ class ClubOfficial extends Model
         'club_id',
         'name',
         'role',
+        'title',
         'phone',
         'address',
         'id_document_path',
+        'photo_path',
+        'sort_order',
+        'show_publicly',
     ];
 
     protected function casts(): array
     {
         return [
             'role' => OfficialRole::class,
+            'show_publicly' => 'boolean',
         ];
     }
 
