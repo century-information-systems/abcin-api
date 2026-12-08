@@ -39,6 +39,9 @@ class ClubResource extends JsonResource
             'dues_cadence' => $this->dues_cadence->value,
             'registration_fee_paid' => app(PaymentService::class)->hasPaidRegistration($this->resource),
             'renewal_due_at' => app(PaymentService::class)->renewalDueDate($this->resource)?->toDateString(),
+            // Whichever completed registration/renewal payment is most
+            // recent — the one the dashboard's certificate card offers.
+            'certificate_payment_id' => app(PaymentService::class)->latestCertificatePayment($this->resource)?->id,
             'created_at' => $this->created_at?->toISOString(),
             'updated_at' => $this->updated_at?->toISOString(),
         ];

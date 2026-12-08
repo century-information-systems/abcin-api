@@ -221,6 +221,19 @@ class PaymentService
         return $anchor ? CarbonImmutable::parse($anchor)->addYear() : null;
     }
 
+    /**
+     * The most recent completed registration/renewal payment — whichever
+     * certificate the club dashboard's fee card should currently offer.
+     */
+    public function latestCertificatePayment(Club $club): ?Payment
+    {
+        return $club->payments()
+            ->whereIn('type', [PaymentType::ClubRegistration->value, PaymentType::ClubRenewal->value])
+            ->where('status', PaymentStatus::Completed->value)
+            ->latest('completed_at')
+            ->first();
+    }
+
     public function hasPaidRegistration(Club $club): bool
     {
         return $club->payments()
