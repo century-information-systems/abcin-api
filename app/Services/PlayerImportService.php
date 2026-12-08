@@ -194,6 +194,9 @@ class PlayerImportService
             'chairman_name' => 'Not provided',
             'registration_date' => now()->toDateString(),
             'status' => ClubStatus::Pending,
+            // An unmatched name on an import is ABCIN's own roster, not a
+            // self-registration — it never owes the ₦60,000 registration fee.
+            'is_existing' => true,
         ]);
 
         $this->clubCache[$key] = $club;

@@ -48,6 +48,10 @@ class PaymentService
             $this->assertPlayerDuesAllowed($payable, $club);
         }
 
+        if ($type === PaymentType::ClubRegistration && $club->is_existing) {
+            throw new \InvalidArgumentException('Existing clubs pay the annual renewal only.');
+        }
+
         $slotKey = $this->slotKeyFor($type, $club);
         $amount = $this->amountKobo($type, $club);
 
@@ -207,7 +211,7 @@ class PaymentService
             ->paginate($filters['per_page'] ?? 15);
     }
 
-    /** When a club last renewed (or registered, if never renewed), plus a year. No enforcement — display only. */
+    /** When a club last renewed (or registered, if never renewed), plus a year — unless it's an existing club that has never paid a renewal here, which is due right away (ABCIN has no record of when it last actually renewed). */
     public function renewalDueDate(Club $club): ?CarbonImmutable
     {
         $lastRenewal = $club->payments()
@@ -215,6 +219,10 @@ class PaymentService
             ->where('status', PaymentStatus::Completed->value)
             ->latest('completed_at')
             ->first();
+
+        if (! $lastRenewal && $club->is_existing) {
+            return CarbonImmutable::now();
+        }
 
         $anchor = $lastRenewal?->completed_at ?? $club->registration_date;
 
@@ -234,12 +242,48 @@ class PaymentService
             ->first();
     }
 
+    /**
+     * CR-9 — a club ABCIN already knew about (loaded from the roster, or
+     * added by an admin) never owes the ₦60,000 registration fee; its
+     * registration is treated as already paid from day one, and it goes
+     * straight to the ₦50,000 annual renewal like any other year.
+     */
     public function hasPaidRegistration(Club $club): bool
     {
+        if ($club->is_existing) {
+            return true;
+        }
+
         return $club->payments()
             ->where('type', PaymentType::ClubRegistration->value)
             ->where('status', PaymentStatus::Completed->value)
             ->exists();
+    }
+
+    /**
+     * CR-8 — a club with an unpaid registration or an overdue renewal is
+     * read-only everywhere except paying and viewing its own data; see
+     * ClubPolicy::act() for where this gate is actually applied.
+     */
+    public function isInGoodStanding(Club $club): bool
+    {
+        return $this->standingReason($club) === null;
+    }
+
+    /** @return 'registration_unpaid'|'renewal_overdue'|null */
+    public function standingReason(Club $club): ?string
+    {
+        if (! $this->hasPaidRegistration($club)) {
+            return 'registration_unpaid';
+        }
+
+        $dueAt = $this->renewalDueDate($club);
+
+        if ($dueAt !== null && ! $dueAt->isFuture()) {
+            return 'renewal_overdue';
+        }
+
+        return null;
     }
 
     private function amountKobo(PaymentType $type, Club $club): int
@@ -261,9 +305,11 @@ class PaymentService
         return match ($type) {
             PaymentType::ClubRegistration => 'once',
             PaymentType::ClubRenewal => now()->format('Y'),
-            PaymentType::PlayerDues => $club->dues_cadence === DuesCadence::Monthly
-                ? now()->format('Y-m')
-                : now()->format('Y'),
+            PaymentType::PlayerDues => match ($club->dues_cadence) {
+                DuesCadence::Monthly => now()->format('Y-m'),
+                DuesCadence::Quarterly => now()->format('Y').'-Q'.now()->quarter,
+                DuesCadence::Yearly => now()->format('Y'),
+            },
             PaymentType::EventFee => throw new \InvalidArgumentException('Event fees are not available yet.'),
         };
     }

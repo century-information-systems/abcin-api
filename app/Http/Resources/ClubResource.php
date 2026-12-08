@@ -37,8 +37,15 @@ class ClubResource extends JsonResource
             // M7 — kobo, null/0 means dues are off for this club's players.
             'dues_amount_kobo' => $this->dues_amount_kobo,
             'dues_cadence' => $this->dues_cadence->value,
+            // CR-9 — a club ABCIN already knew about never owes the
+            // ₦60,000 registration fee.
+            'is_existing' => $this->is_existing,
             'registration_fee_paid' => app(PaymentService::class)->hasPaidRegistration($this->resource),
             'renewal_due_at' => app(PaymentService::class)->renewalDueDate($this->resource)?->toDateString(),
+            // CR-8 — an overdue club is read-only everywhere except paying
+            // and viewing; `standing_reason` drives the UI's explanation.
+            'in_good_standing' => app(PaymentService::class)->isInGoodStanding($this->resource),
+            'standing_reason' => app(PaymentService::class)->standingReason($this->resource),
             // Whichever completed registration/renewal payment is most
             // recent — the one the dashboard's certificate card offers.
             'certificate_payment_id' => app(PaymentService::class)->latestCertificatePayment($this->resource)?->id,

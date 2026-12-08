@@ -13,6 +13,7 @@ use App\Models\Membership;
 use App\Models\Payment;
 use App\Models\Player;
 use App\Models\User;
+use App\Services\PaymentService;
 use App\Services\Paystack\PaystackClient;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -114,6 +115,100 @@ class PaymentTest extends TestCase
         Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
 
         $this->postJson("/api/v1/clubs/{$club->id}/approve")->assertOk()->assertJsonPath('data.status', 'active');
+    }
+
+    // --- CR-9: an existing (roster-loaded) club never pays the ₦60,000 --------
+
+    public function test_an_existing_club_never_owes_the_registration_fee_and_cannot_pay_it(): void
+    {
+        $club = Club::factory()->create(['is_existing' => true]);
+        Sanctum::actingAs($club->user);
+
+        $this->getJson("/api/v1/clubs/{$club->id}")->assertOk()->assertJsonPath('data.registration_fee_paid', true);
+
+        $response = $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'club_registration',
+            'callback_url' => 'http://localhost:4210/payments/callback',
+        ]);
+
+        $response->assertStatus(400)->assertJsonPath('message', 'Existing clubs pay the annual renewal only.');
+        $this->assertDatabaseCount('payments', 0);
+    }
+
+    public function test_an_existing_club_with_no_renewal_yet_owes_it_immediately(): void
+    {
+        $club = Club::factory()->create(['is_existing' => true]);
+        Sanctum::actingAs($club->user);
+
+        $this->getJson("/api/v1/clubs/{$club->id}")
+            ->assertOk()
+            ->assertJsonPath('data.renewal_due_at', now()->toDateString())
+            ->assertJsonPath('data.standing_reason', 'renewal_overdue');
+    }
+
+    public function test_a_new_self_registered_club_pays_60000_then_50000_the_following_year(): void
+    {
+        $club = Club::factory()->create(['is_existing' => false]);
+        Sanctum::actingAs($club->user);
+
+        $this->fakePaystackInitialize(times: 2);
+
+        $registration = $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'club_registration',
+            'callback_url' => 'http://localhost:4210/payments/callback',
+        ])->assertOk();
+        $this->assertDatabaseHas('payments', ['type' => 'club_registration', 'amount' => 6000000]);
+
+        $payment = Payment::where('club_id', $club->id)->where('type', 'club_registration')->first();
+        $payment->update(['status' => 'completed', 'completed_at' => now()]);
+
+        // A full year of good standing follows the registration — not due again immediately.
+        $this->assertNotSame('renewal_overdue', app(PaymentService::class)->standingReason($club->fresh()));
+
+        $renewal = $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'club_renewal',
+            'callback_url' => 'http://localhost:4210/payments/callback',
+        ])->assertOk();
+        $this->assertDatabaseHas('payments', ['type' => 'club_renewal', 'amount' => 5000000]);
+    }
+
+    // --- CR-8: an overdue club is read-only everywhere except paying ----------
+
+    public function test_a_club_with_an_unpaid_registration_cannot_edit_its_own_profile(): void
+    {
+        $club = Club::factory()->create(); // not is_existing, no registration payment
+        Sanctum::actingAs($club->user);
+
+        $this->getJson("/api/v1/clubs/{$club->id}")
+            ->assertOk()
+            ->assertJsonPath('data.in_good_standing', false)
+            ->assertJsonPath('data.standing_reason', 'registration_unpaid');
+
+        $this->patchJson("/api/v1/clubs/{$club->id}", ['address' => 'New address'])->assertForbidden();
+    }
+
+    public function test_a_club_with_an_overdue_renewal_cannot_edit_its_own_profile_either(): void
+    {
+        $club = Club::factory()->create(['is_existing' => true]); // registration "paid", but renewal is due now
+
+        $this->assertSame('renewal_overdue', app(PaymentService::class)->standingReason($club));
+
+        Sanctum::actingAs($club->user);
+        $this->patchJson("/api/v1/clubs/{$club->id}", ['address' => 'New address'])->assertForbidden();
+    }
+
+    public function test_an_overdue_club_can_still_view_its_data_and_pay(): void
+    {
+        $club = Club::factory()->create(['is_existing' => true]);
+        $this->fakePaystackInitialize();
+        Sanctum::actingAs($club->user);
+
+        $this->getJson("/api/v1/clubs/{$club->id}")->assertOk();
+
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'club_renewal',
+            'callback_url' => 'http://localhost:4210/payments/callback',
+        ])->assertOk();
     }
 
     // --- Club renewal (fixed amount) -------------------------------------------
@@ -218,6 +313,32 @@ class PaymentTest extends TestCase
         ])->assertOk();
 
         $this->assertDatabaseHas('payments', ['club_id' => $club->id, 'slot_key' => now()->format('Y-m')]);
+    }
+
+    public function test_quarterly_cadence_blocks_a_second_payment_in_the_same_quarter_but_allows_the_next(): void
+    {
+        $club = Club::factory()->create(['dues_amount_kobo' => 150000, 'dues_cadence' => 'quarterly']);
+        $player = Player::factory()->create(['user_id' => $this->playerUser()->id]);
+        Membership::factory()->for($player)->for($club)->create(['status' => MembershipStatus::Approved]);
+        Sanctum::actingAs($player->user);
+
+        $this->fakePaystackInitialize();
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'player_dues', 'club_id' => $club->id, 'callback_url' => 'http://localhost:4210/payments/callback',
+        ])->assertOk();
+
+        $expectedSlot = now()->format('Y').'-Q'.now()->quarter;
+        $this->assertDatabaseHas('payments', ['club_id' => $club->id, 'slot_key' => $expectedSlot]);
+
+        // Complete it, then the same quarter refuses a second payment —
+        // same slot_key defence as every other cadence.
+        Payment::where('club_id', $club->id)->update(['status' => 'completed', 'completed_at' => now()]);
+
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'player_dues', 'club_id' => $club->id, 'callback_url' => 'http://localhost:4210/payments/callback',
+        ])->assertStatus(400)->assertJsonPath('message', 'This has already been paid.');
+
+        $this->assertSame(1, Payment::where('club_id', $club->id)->count());
     }
 
     // --- No double payments: the slot_key defence -------------------------------

@@ -141,6 +141,7 @@ class ClubTest extends TestCase
     {
         $mine = Club::factory()->create(['name' => 'Lagos Badminton Club']);
         $theirs = Club::factory()->create();
+        $this->payRegistration($mine); // CR-8 — editing its own profile needs good standing
         Sanctum::actingAs($mine->user);
 
         $this->getJson("/api/v1/clubs/{$mine->id}")->assertOk()->assertJsonPath('data.club_code', 'LBC-001');
@@ -213,6 +214,7 @@ class ClubTest extends TestCase
     public function test_replacing_a_logo_deletes_the_old_file_and_deleting_a_club_removes_its_folder(): void
     {
         $club = Club::factory()->create();
+        $this->payRegistration($club); // CR-8 — editing its own profile needs good standing
         Sanctum::actingAs($club->user);
 
         $first = $this->post("/api/v1/clubs/{$club->id}", ['_method' => 'PATCH', 'logo' => UploadedFile::fake()->image('a.png')], ['Accept' => 'application/json'])->assertOk();

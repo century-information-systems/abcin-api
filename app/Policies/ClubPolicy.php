@@ -36,9 +36,20 @@ class ClubPolicy
         return $club->isOwnedBy($user) || $this->viewAny($user);
     }
 
+    /**
+     * CR-8 — an overdue club (unpaid registration or lapsed renewal) is
+     * read-only: it can view its own data and pay (PaymentPolicy, not
+     * this one), but can't touch its profile until it's in good standing
+     * again. Super Admin is never subject to this — it can always fix a
+     * club's details regardless of that club's payment status.
+     */
     public function update(User $user, Club $club): bool
     {
-        return $club->isOwnedBy($user) || $user->hasRole(Role::SuperAdmin->value);
+        if ($user->hasRole(Role::SuperAdmin->value)) {
+            return true;
+        }
+
+        return $club->isOwnedBy($user) && app(PaymentService::class)->isInGoodStanding($club);
     }
 
     /** Approve / suspend. */
@@ -47,21 +58,15 @@ class ClubPolicy
         return $user->hasRole(Role::SuperAdmin->value);
     }
 
-    /** Edit / remove members — unaffected by the registration-fee gate below. */
+    /** Edit / remove members — same CR-8 good-standing gate as update(). */
     public function manageMembers(User $user, Club $club): bool
     {
         return $this->update($user, $club);
     }
 
-    /**
-     * Adding a member is gated on top of manageMembers: a club can't grow
-     * its roster until it has paid its M7 registration fee. Editing or
-     * removing an existing member is unaffected — an overdue renewal
-     * doesn't freeze the roster the club already has.
-     */
+    /** Adding a member — same gate as manageMembers; kept as its own ability for the controller to name. */
     public function addMembers(User $user, Club $club): bool
     {
-        return $this->manageMembers($user, $club)
-            && app(PaymentService::class)->hasPaidRegistration($club);
+        return $this->manageMembers($user, $club);
     }
 }

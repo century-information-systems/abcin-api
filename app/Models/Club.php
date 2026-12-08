@@ -34,6 +34,7 @@ class Club extends Model
         'chairman_name',
         'registration_date',
         'status',
+        'is_existing',
         'dues_amount_kobo',
         'dues_cadence',
     ];
@@ -44,6 +45,7 @@ class Club extends Model
             'registration_date' => 'date',
             'status' => ClubStatus::class,
             'dues_cadence' => DuesCadence::class,
+            'is_existing' => 'boolean',
         ];
     }
 

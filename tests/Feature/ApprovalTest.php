@@ -9,6 +9,7 @@ use App\Enums\MembershipType;
 use App\Enums\Role;
 use App\Models\Club;
 use App\Models\Membership;
+use App\Models\Payment;
 use App\Models\Player;
 use App\Models\User;
 use Database\Seeders\RoleSeeder;
@@ -35,6 +36,7 @@ class ApprovalTest extends TestCase
         $other = Club::factory()->create();
         $mine = Membership::factory()->pending()->for($club)->create();
         $theirs = Membership::factory()->pending()->for($other)->create();
+        $this->payRegistration($club); // CR-8 — deciding a membership needs good standing
         Sanctum::actingAs($club->user);
 
         // Its own queue, scoped — never sees another club's pending row.
@@ -177,5 +179,12 @@ class ApprovalTest extends TestCase
     private function userWithRole(Role $role): User
     {
         return User::factory()->create(['status' => 'active'])->assignRole($role->value);
+    }
+
+    private function payRegistration(Club $club): void
+    {
+        Payment::factory()->registration()->create([
+            'payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id,
+        ]);
     }
 }
