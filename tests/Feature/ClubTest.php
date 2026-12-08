@@ -252,14 +252,16 @@ class ClubTest extends TestCase
             'name' => 'Chidi Okafor', 'email' => 'chidi@example.com', 'gender' => 'male', 'category' => 'active',
         ])->assertCreated()
             ->assertJsonPath('data.type', 'primary')
-            ->assertJsonPath('data.status', 'pending')
+            // A club adding its own member is approved immediately — there's
+            // no one else left who still needs to decide (see ClubService::addMember).
+            ->assertJsonPath('data.status', 'approved')
             ->assertJsonPath('data.player.name', 'Chidi Okafor')
             ->json('data.id');
 
         $this->getJson("/api/v1/clubs/{$club->id}/members")->assertOk()->assertJsonCount(1, 'data');
         $this->getJson("/api/v1/clubs/{$club->id}/stats")->assertOk()
             ->assertJsonPath('data.total_players', 1)
-            ->assertJsonPath('data.pending_approvals', 1);
+            ->assertJsonPath('data.pending_approvals', 0);
 
         $this->patchJson("/api/v1/clubs/{$club->id}/members/{$memberId}", ['category' => 'veteran'])
             ->assertOk()->assertJsonPath('data.player.category', 'veteran');

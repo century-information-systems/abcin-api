@@ -191,9 +191,10 @@ class PlayerService
     }
 
     /**
-     * A player requesting to join a club — the other entry point into the
-     * same `memberships` queue ClubService::addMember feeds. Created
-     * pending, same as a club-initiated add: only M5's approval moves it.
+     * A player requesting to join a club — unlike ClubService::addMember
+     * (which the club itself calls, and which is approved immediately),
+     * this genuinely needs the club's own decision, so it's created
+     * pending; only M5's approval/rejection moves it from there.
      *
      * @throws \InvalidArgumentException
      */

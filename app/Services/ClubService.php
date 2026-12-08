@@ -248,6 +248,14 @@ class ClubService
      * the same email (so one person isn't duplicated across clubs),
      * otherwise creates a new player record.
      *
+     * Only the owning club (or a Super Admin acting on its behalf) can call
+     * this — see ClubPolicy::addMembers — so there's no one left who still
+     * needs to decide: the membership is approved immediately rather than
+     * sitting in the club's own queue waiting for the club to approve
+     * itself. That queue stays for the one case that genuinely needs a
+     * decision: a player requesting to join on their own (see
+     * PlayerService::requestMembership).
+     *
      * @param  array<string, mixed>  $data  validated StoreMemberRequest data
      *
      * @throws \InvalidArgumentException
@@ -276,7 +284,8 @@ class ClubService
             $membership = $club->memberships()->create([
                 'player_id' => $player->id,
                 'type' => $type,
-                'status' => MembershipStatus::Pending,
+                'status' => MembershipStatus::Approved,
+                'approved_at' => now(),
             ]);
 
             Log::info("Member added: player {$player->id} to club {$club->id} ({$type->value})");
