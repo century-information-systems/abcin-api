@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Enums\MembershipStatus;
+use App\Enums\MembershipType;
 use App\Enums\PlayerCategory;
 use Database\Factories\PlayerFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -73,6 +75,20 @@ class Player extends Model
     public function payments(): MorphMany
     {
         return $this->morphMany(Payment::class, 'payable');
+    }
+
+    /** M9 — every match this player played, win or loss. */
+    public function matchResults(): HasMany
+    {
+        return $this->hasMany(MatchResult::class);
+    }
+
+    /** The club shown alongside a player's name (rankings, directories): their approved primary club, if any. */
+    public function primaryClub(): ?Club
+    {
+        return $this->memberships
+            ->first(fn (Membership $m) => $m->type === MembershipType::Primary && $m->status === MembershipStatus::Approved)
+            ?->club;
     }
 
     /** Mirrors Club::isOwnedBy — M7's PaymentPolicy delegates to this uniformly. */
