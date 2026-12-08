@@ -6,6 +6,7 @@ namespace Database\Seeders;
 
 use App\Enums\Role;
 use App\Models\Club;
+use App\Models\Leader;
 use App\Models\Membership;
 use App\Models\NewsArticle;
 use App\Models\Payment;
@@ -42,6 +43,16 @@ class DemoSeeder extends Seeder
         if (! NewsArticle::exists()) {
             $this->seedStories($contentManager);
             NewsArticle::factory()->create(['author_id' => $contentManager->id]); // one draft, unpublished
+        }
+
+        // CR-13 — placeholder leadership content until the client supplies
+        // real names, terms and photos; clearly labelled so nobody mistakes
+        // it for the genuine article.
+        if (! Leader::exists()) {
+            Leader::factory()->published()->create(['name' => 'To be announced', 'group' => 'exco', 'position' => 'President', 'sort_order' => 0]);
+            Leader::factory()->published()->create(['name' => 'To be announced', 'group' => 'exco', 'position' => 'Vice President', 'sort_order' => 1]);
+            Leader::factory()->published()->create(['name' => 'To be announced', 'group' => 'past_chairman', 'position' => 'Chairman', 'term_start' => '2020-01-01', 'term_end' => '2023-12-31']);
+            Leader::factory()->published()->create(['name' => 'To be announced', 'group' => 'bot', 'position' => 'Trustee']);
         }
 
         if (Club::exists()) {

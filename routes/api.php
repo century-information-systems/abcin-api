@@ -27,6 +27,7 @@ Route::prefix('v1')->group(function () {
     require __DIR__.'/api/coordinators.php'; // M6
     require __DIR__.'/api/payments.php'; // M7
     require __DIR__.'/api/news.php'; // M8
+    require __DIR__.'/api/leaders.php'; // CR-13 — ABCIN leadership page
     require __DIR__.'/api/rankings.php'; // M9
     // M10 — require __DIR__.'/api/tournaments.php';
     require __DIR__.'/api/admin.php'; // transfer windows, brought forward from M11
