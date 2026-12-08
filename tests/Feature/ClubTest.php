@@ -82,6 +82,33 @@ class ClubTest extends TestCase
         ])->assertStatus(201)->assertJsonPath('data.club.has_cac_document', false);
     }
 
+    public function test_a_club_cannot_register_without_an_email_or_a_logo(): void
+    {
+        $this->postJson('/api/v1/auth/register', [
+            ...$this->clubPayload(),
+            'email' => null,
+            'logo' => null,
+        ])->assertStatus(422)->assertJsonValidationErrors(['email', 'logo']);
+
+        $this->assertDatabaseCount('users', 0);
+    }
+
+    public function test_club_phone_numbers_are_validated_and_normalized_to_the_234_form(): void
+    {
+        $this->postJson('/api/v1/auth/register', [
+            ...$this->clubPayload(),
+            'phone' => '080123456', // too short
+        ])->assertStatus(422)->assertJsonValidationErrors(['phone']);
+
+        $response = $this->postJson('/api/v1/auth/register', [
+            ...$this->clubPayload(),
+            'phone' => '08012345678', // local form
+        ]);
+
+        $response->assertStatus(201)->assertJsonPath('data.phone', '+2348012345678');
+        $this->assertDatabaseHas('users', ['phone' => '+2348012345678']);
+    }
+
     public function test_uploads_are_validated_for_type_and_size(): void
     {
         $response = $this->post('/api/v1/auth/register', [

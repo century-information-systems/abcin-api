@@ -8,6 +8,7 @@ use App\Enums\Role;
 use App\Mail\OtpMail;
 use App\Models\Otp;
 use App\Models\User;
+use App\Rules\NigerianPhone;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -88,7 +89,15 @@ class AuthService
      */
     public function login(string $identifier, string $password): array
     {
-        $user = User::where('email', $identifier)->orWhere('phone', $identifier)->first();
+        // Phones are stored normalized to +234 form (see NigerianPhone);
+        // a login typed in the local 0-prefixed form must match the same
+        // way, or it would never find the stored row.
+        $normalizedIdentifier = NigerianPhone::normalize($identifier);
+
+        $user = User::where('email', $identifier)
+            ->orWhere('phone', $identifier)
+            ->orWhere('phone', $normalizedIdentifier)
+            ->first();
 
         if (! $user || ! Hash::check($password, $user->password)) {
             throw new \InvalidArgumentException('These credentials do not match our records.');

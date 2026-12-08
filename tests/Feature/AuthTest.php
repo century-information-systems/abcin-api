@@ -92,6 +92,23 @@ class AuthTest extends TestCase
         $login->assertStatus(200)->assertJsonStructure(['data' => ['token', 'user']]);
     }
 
+    public function test_login_by_phone_matches_regardless_of_local_or_234_form(): void
+    {
+        $this->postJson('/api/v1/auth/register', $this->registrationPayload());
+        $user = User::where('email', 'amina@example.com')->firstOrFail();
+        $otp = Otp::where('user_id', $user->id)->latest()->firstOrFail();
+        $this->postJson('/api/v1/auth/otp/verify', ['user_id' => $user->id, 'code' => $otp->code]);
+
+        // Stored normalized as +2348012345678 (see registrationPayload); typing
+        // the local 0-prefixed form at login must still find the same account.
+        $login = $this->postJson('/api/v1/auth/login', [
+            'identifier' => '08012345678',
+            'password' => 'password1',
+        ]);
+
+        $login->assertStatus(200)->assertJsonStructure(['data' => ['token', 'user']]);
+    }
+
     public function test_resending_an_otp_for_a_no_email_account_is_rejected(): void
     {
         $this->postJson('/api/v1/auth/register', [

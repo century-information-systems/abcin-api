@@ -78,7 +78,7 @@ class PlayerTest extends TestCase
             ->assertOk()->assertJsonPath('data.phone', '+2348099999999');
 
         $this->getJson("/api/v1/players/{$theirs->id}")->assertForbidden();
-        $this->patchJson("/api/v1/players/{$theirs->id}", ['phone' => 'x'])->assertForbidden();
+        $this->patchJson("/api/v1/players/{$theirs->id}", ['phone' => '+2348011112222'])->assertForbidden();
         $this->getJson('/api/v1/players')->assertForbidden();
     }
 

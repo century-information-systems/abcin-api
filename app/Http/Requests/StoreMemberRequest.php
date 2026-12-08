@@ -6,6 +6,7 @@ namespace App\Http\Requests;
 
 use App\Enums\MembershipType;
 use App\Enums\PlayerCategory;
+use App\Rules\NigerianPhone;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -21,6 +22,13 @@ class StoreMemberRequest extends FormRequest
         return true; // ClubPolicy::manageMembers is checked in the controller
     }
 
+    protected function prepareForValidation(): void
+    {
+        if ($this->filled('phone')) {
+            $this->merge(['phone' => NigerianPhone::normalize((string) $this->input('phone'))]);
+        }
+    }
+
     /**
      * @return array<string, ValidationRule|array<mixed>|string>
      */
@@ -29,7 +37,7 @@ class StoreMemberRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255'],
             'email' => ['nullable', 'email', 'max:255'],
-            'phone' => ['nullable', 'string', 'max:20'],
+            'phone' => ['nullable', 'string', new NigerianPhone],
             'gender' => ['nullable', Rule::in(['male', 'female'])],
             'date_of_birth' => ['nullable', 'date', 'before:today'],
             'category' => ['nullable', Rule::in(PlayerCategory::values())],

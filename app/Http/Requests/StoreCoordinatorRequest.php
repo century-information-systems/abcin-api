@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests;
 
+use App\Rules\NigerianPhone;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -12,6 +13,13 @@ class StoreCoordinatorRequest extends FormRequest
     public function authorize(): bool
     {
         return true; // CoordinatorPolicy is checked in the controller
+    }
+
+    protected function prepareForValidation(): void
+    {
+        if ($this->filled('phone')) {
+            $this->merge(['phone' => NigerianPhone::normalize((string) $this->input('phone'))]);
+        }
     }
 
     /**
@@ -25,7 +33,7 @@ class StoreCoordinatorRequest extends FormRequest
             'zone' => ['required', 'string', 'max:255'],
             'state' => ['nullable', 'string', 'max:100'],
             'email' => ['required', 'email', 'max:255'],
-            'phone' => ['nullable', 'string', 'max:20'],
+            'phone' => ['nullable', 'string', new NigerianPhone],
             'bio' => ['nullable', 'string', 'max:2000'],
         ];
     }
