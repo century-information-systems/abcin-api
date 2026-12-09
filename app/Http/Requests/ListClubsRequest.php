@@ -24,6 +24,8 @@ class ListClubsRequest extends FormRequest
         return [
             'search' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', Rule::in(ClubStatus::values())],
+            // CR-9 — filters the "existing club" badge in Clubs Management.
+            'is_existing' => ['nullable', 'boolean'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'page' => ['nullable', 'integer', 'min:1'],
         ];

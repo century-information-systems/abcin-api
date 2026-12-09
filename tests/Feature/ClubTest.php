@@ -249,6 +249,19 @@ class ClubTest extends TestCase
         $this->getJson('/api/v1/clubs?status=bogus')->assertStatus(422);
     }
 
+    public function test_listing_can_be_filtered_by_is_existing(): void
+    {
+        Club::factory()->count(3)->create();
+        Club::factory()->create(['name' => 'Legacy Smashers', 'is_existing' => true]);
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $this->getJson('/api/v1/clubs?is_existing=1')
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'Legacy Smashers');
+        $this->getJson('/api/v1/clubs?is_existing=0')->assertJsonCount(3, 'data');
+        $this->getJson('/api/v1/clubs')->assertJsonCount(4, 'data');
+    }
+
     // --- Status changes ---------------------------------------------------
 
     public function test_suspending_a_club_blocks_its_login_and_approving_reinstates_it(): void

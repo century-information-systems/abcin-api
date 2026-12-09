@@ -1240,6 +1240,17 @@
                         }
                     },
                     {
+                        "name": "is_existing",
+                        "in": "query",
+                        "description": "CR-9 \u2014 filters the \"existing club\" badge in Clubs Management.",
+                        "schema": {
+                            "type": [
+                                "boolean",
+                                "null"
+                            ]
+                        }
+                    },
+                    {
                         "name": "per_page",
                         "in": "query",
                         "schema": {

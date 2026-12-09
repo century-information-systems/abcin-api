@@ -120,6 +120,10 @@ class ClubService
                     ->orWhere('club_code', 'like', "%{$search}%"));
             })
             ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
+            ->when(
+                array_key_exists('is_existing', $filters) && $filters['is_existing'] !== null,
+                fn ($query) => $query->where('is_existing', filter_var($filters['is_existing'], FILTER_VALIDATE_BOOLEAN)),
+            )
             ->latest('id')
             ->paginate($filters['per_page'] ?? 15);
     }
