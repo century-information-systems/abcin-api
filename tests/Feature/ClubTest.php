@@ -108,52 +108,24 @@ class ClubTest extends TestCase
         ])->assertStatus(422);
     }
 
-    public function test_registering_against_an_unclaimed_imported_club_attaches_the_account_instead_of_duplicating_it(): void
+    /**
+     * Claiming an imported club is admin-only (RegisterExistingClubRequest /
+     * ClubPolicy::registerOnBehalf) — self-registration ignores
+     * existing_club_id entirely rather than honouring it, so a club can't
+     * attach itself to someone else's imported record just by guessing an id.
+     */
+    public function test_self_registration_ignores_existing_club_id_and_always_creates_a_new_club(): void
     {
-        $imported = Club::factory()->create(['name' => 'Gombe Badminton Club', 'user_id' => null, 'is_existing' => true, 'status' => 'pending']);
-
-        $response = $this->post('/api/v1/auth/register', [
-            ...$this->clubPayload(),
-            'existing_club_id' => $imported->id,
-        ], ['Accept' => 'application/json']);
-
-        $response->assertStatus(201)->assertJsonPath('data.club.id', $imported->id);
-        $this->assertDatabaseCount('clubs', 1);
-
-        $imported->refresh();
-        $this->assertNotNull($imported->user_id);
-        $this->assertSame('12 Marina Road, Lagos Island', $imported->address);
-        $this->assertStringStartsWith("clubs/{$imported->id}/", $imported->logo_path);
-        $this->assertDatabaseHas('club_officials', ['club_id' => $imported->id, 'role' => 'chairman', 'name' => 'Tunde Bakare']);
-    }
-
-    public function test_an_already_claimed_club_cannot_be_claimed_again(): void
-    {
-        $claimed = Club::factory()->create(['is_existing' => true]); // factory default gives it a user
+        $imported = Club::factory()->create(['name' => 'Gombe Badminton Club', 'user_id' => null, 'is_existing' => true]);
 
         $this->postJson('/api/v1/auth/register', [
             ...$this->clubPayload(),
-            'existing_club_id' => $claimed->id,
-        ])->assertStatus(422)->assertJsonValidationErrors(['existing_club_id']);
+            'existing_club_id' => $imported->id,
+        ])->assertStatus(201);
 
-        $this->assertDatabaseCount('clubs', 1);
-    }
-
-    public function test_the_public_unclaimed_list_only_shows_clubs_with_no_login_and_can_be_searched(): void
-    {
-        $unclaimed = Club::factory()->create(['name' => 'Kano Badminton Club', 'user_id' => null, 'is_existing' => true]);
-        Club::factory()->create(['name' => 'Kano Shuttlers', 'is_existing' => true]); // has a user — claimed
-        Club::factory()->create(['name' => 'Lagos Badminton Club', 'user_id' => null, 'is_existing' => false]); // self-registration-eligible, not an import
-
-        $this->getJson('/api/v1/public/clubs/unclaimed')
-            ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.id', $unclaimed->id);
-
-        $this->getJson('/api/v1/public/clubs/unclaimed?search=kano')
-            ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.name', 'Kano Badminton Club');
-
-        $this->getJson('/api/v1/public/clubs/unclaimed?search=lagos')->assertJsonCount(0, 'data');
+        $this->assertDatabaseCount('clubs', 2);
+        $this->assertNull($imported->fresh()->user_id);
+        $this->assertDatabaseHas('clubs', ['name' => 'Lagos Badminton Club']);
     }
 
     public function test_club_registration_requires_the_club_fields_but_player_registration_does_not(): void

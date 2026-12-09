@@ -17,7 +17,6 @@ use App\Models\User;
 use App\Services\Concerns\EnforcesMembershipRules;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
@@ -427,26 +426,6 @@ class ClubService
             ->withCount(['memberships as members_count' => fn ($q) => $q->where('status', '!=', MembershipStatus::Rejected)])
             ->with(['officials' => fn ($q) => $q->where('show_publicly', true)->orderBy('sort_order')])
             ->findOrFail($id);
-    }
-
-    /**
-     * Clubs ABCIN already knows about from a paper-registry import (see
-     * Abcin2026ClubRegistryImportSeeder) but that nobody has claimed with a
-     * login yet — offered as a pick-list on the club registration form so a
-     * real club doesn't end up as a duplicate of its own imported record.
-     * Public (no auth): a club needs this list before it has an account.
-     *
-     * @return Collection<int, Club>
-     */
-    public function unclaimed(?string $search = null): Collection
-    {
-        return Club::query()
-            ->whereNull('user_id')
-            ->where('is_existing', true)
-            ->when($search, fn ($q, $s) => $q->where('name', 'like', "%{$s}%"))
-            ->orderBy('name')
-            ->limit(500)
-            ->get(['id', 'name', 'state']);
     }
 
     // --- CR-12: club excos --------------------------------------------------

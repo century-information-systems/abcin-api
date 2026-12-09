@@ -74,12 +74,8 @@ class RegisterRequest extends FormRequest
 
             // M3 — Club registration (multipart/form-data). Required only
             // when type=club; ignored for players. M4 adds the player fields.
-            // existing_club_id: picking an imported-but-unclaimed club from
-            // the registration form's pick-list instead of typing a new
-            // name — see ClubService::claimExisting(). The frontend still
-            // sends club_name/club_address either way (pre-filled from the
-            // chosen club), so those rules don't need to branch on this.
-            'existing_club_id' => ['nullable', 'integer', Rule::exists('clubs', 'id')->where(fn ($q) => $q->whereNull('user_id'))],
+            // Claiming an imported-but-unclaimed club (ClubService::claimExisting)
+            // is admin-only — see RegisterExistingClubRequest — not offered here.
             'club_name' => ['required_if:type,club', 'nullable', 'string', 'max:255'],
             'club_address' => ['required_if:type,club', 'nullable', 'string', 'max:500'],
             'club_state' => ['nullable', 'string', 'max:100'],

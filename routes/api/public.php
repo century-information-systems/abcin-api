@@ -9,8 +9,5 @@ use Illuminate\Support\Facades\Route;
 // for exactly what's exposed (nothing private: no CAC, phones, emails, dues).
 Route::prefix('public')->group(function () {
     Route::get('clubs', [PublicClubController::class, 'index']);
-    // Must precede clubs/{club} — "unclaimed" would otherwise be swallowed
-    // by the {club} wildcard as a non-numeric id.
-    Route::get('clubs/unclaimed', [PublicClubController::class, 'unclaimed']);
     Route::get('clubs/{club}', [PublicClubController::class, 'show']);
 });
