@@ -14,6 +14,7 @@ use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
@@ -55,6 +56,56 @@ class ClubTest extends TestCase
         $response->assertJsonPath('data.club.has_cac_document', true);
         $this->assertDatabaseHas('club_officials', ['club_id' => $club->id, 'role' => 'chairman', 'name' => 'Tunde Bakare']);
         $this->assertDatabaseHas('club_officials', ['club_id' => $club->id, 'role' => 'secretary', 'name' => 'Ngozi Eze']);
+    }
+
+    public function test_super_admin_and_secretary_can_register_an_unclaimed_club_on_its_behalf(): void
+    {
+        $imported = Club::factory()->create(['name' => 'Gombe Badminton Club', 'user_id' => null, 'is_existing' => true]);
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $response = $this->post("/api/v1/clubs/{$imported->id}/register-existing", [
+            'email' => 'gombe@example.com',
+            'phone' => '+2348033333333',
+            'password' => 'password1',
+            'password_confirmation' => 'password1',
+            'club_address' => '1 Stadium Road, Gombe',
+            'club_state' => 'Gombe',
+            'logo' => UploadedFile::fake()->image('logo.png', 200, 200),
+            'chairman_name' => 'Musa Ali',
+        ], ['Accept' => 'application/json']);
+
+        $response->assertStatus(201)->assertJsonPath('data.id', $imported->id);
+        $imported->refresh();
+        $this->assertNotNull($imported->user_id);
+        $this->assertSame('active', $imported->user->status);
+        $this->assertTrue(Hash::check('password1', $imported->user->password));
+        $this->assertDatabaseHas('club_officials', ['club_id' => $imported->id, 'role' => 'chairman', 'name' => 'Musa Ali']);
+    }
+
+    public function test_a_club_or_player_cannot_register_an_existing_club_on_its_behalf(): void
+    {
+        $imported = Club::factory()->create(['user_id' => null, 'is_existing' => true]);
+        Sanctum::actingAs($this->userWithRole(Role::Club));
+
+        $this->postJson("/api/v1/clubs/{$imported->id}/register-existing", [
+            'email' => 'x@example.com', 'phone' => '+2348033333333',
+            'password' => 'password1', 'password_confirmation' => 'password1',
+            'club_address' => 'Somewhere', 'chairman_name' => 'Someone',
+            'logo' => UploadedFile::fake()->image('logo.png'),
+        ])->assertStatus(403);
+    }
+
+    public function test_an_already_claimed_club_cannot_be_registered_again_on_its_behalf(): void
+    {
+        $claimed = Club::factory()->create(); // factory default gives it a user
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $this->postJson("/api/v1/clubs/{$claimed->id}/register-existing", [
+            'email' => 'x@example.com', 'phone' => '+2348033333333',
+            'password' => 'password1', 'password_confirmation' => 'password1',
+            'club_address' => 'Somewhere', 'chairman_name' => 'Someone',
+            'logo' => UploadedFile::fake()->image('logo.png'),
+        ])->assertStatus(422);
     }
 
     public function test_registering_against_an_unclaimed_imported_club_attaches_the_account_instead_of_duplicating_it(): void

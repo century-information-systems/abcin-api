@@ -69,4 +69,15 @@ class ClubPolicy
     {
         return $this->manageMembers($user, $club);
     }
+
+    /**
+     * An admin filling in a paper-registry club's details and creating its
+     * login on its behalf, in person or by phone — same roles that can see
+     * every club, minus Player/Financial Secretary (neither should be
+     * creating other clubs' accounts).
+     */
+    public function registerOnBehalf(User $user): bool
+    {
+        return $user->hasAnyRole([Role::SuperAdmin->value, Role::Secretary->value]);
+    }
 }

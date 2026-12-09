@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ListClubsRequest;
+use App\Http\Requests\RegisterExistingClubRequest;
 use App\Http\Requests\UpdateClubRequest;
 use App\Http\Resources\ClubResource;
 use App\Models\Club;
@@ -64,6 +65,19 @@ class ClubController extends Controller
         Gate::authorize('changeStatus', $club);
 
         return $this->ok(new ClubResource($this->clubService->suspend($club)), 'Club suspended.');
+    }
+
+    /**
+     * POST /clubs/{club}/register-existing — an admin filling in a
+     * paper-registry club's details and creating its login on its behalf.
+     */
+    public function registerExisting(RegisterExistingClubRequest $request, Club $club): JsonResponse
+    {
+        try {
+            return $this->created(new ClubResource($this->clubService->registerExisting($club, $request->validated())), 'Club registered.');
+        } catch (\InvalidArgumentException $e) {
+            return $this->error($e->getMessage(), 422);
+        }
     }
 
     /**

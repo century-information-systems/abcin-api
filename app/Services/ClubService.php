@@ -8,6 +8,7 @@ use App\Enums\ClubStatus;
 use App\Enums\MembershipStatus;
 use App\Enums\MembershipType;
 use App\Enums\OfficialRole;
+use App\Enums\Role;
 use App\Models\Club;
 use App\Models\ClubOfficial;
 use App\Models\Membership;
@@ -18,6 +19,7 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
@@ -119,6 +121,42 @@ class ClubService
         ]);
 
         return $club;
+    }
+
+    /**
+     * An admin filling in a paper-registry club's details and creating its
+     * login on its behalf (ClubPolicy::registerOnBehalf) — the account is
+     * active immediately, no OTP, since the admin is vouching for the
+     * contact details in the same request. Reuses createForUser()'s
+     * existing_club_id branch so the club gets exactly the same
+     * logo/CAC/officials handling as a self-service claim.
+     *
+     * @param  array<string, mixed>  $data  validated RegisterExistingClubRequest data
+     */
+    public function registerExisting(Club $club, array $data): Club
+    {
+        if ($club->user_id !== null) {
+            throw new \InvalidArgumentException('That club has already been claimed by another account.');
+        }
+
+        try {
+            return DB::transaction(function () use ($club, $data) {
+                $user = User::create([
+                    'name' => $data['chairman_name'],
+                    'email' => $data['email'],
+                    'phone' => $data['phone'],
+                    'password' => Hash::make($data['password']),
+                    'status' => 'active',
+                ]);
+                $user->assignRole(Role::Club->value);
+
+                return $this->createForUser($user, [...$data, 'existing_club_id' => $club->id]);
+            });
+        } catch (\Throwable $e) {
+            $this->discardStoredFiles();
+
+            throw $e;
+        }
     }
 
     /** Delete the folder of a club whose registration rolled back. */

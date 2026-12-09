@@ -40,6 +40,9 @@ class ClubResource extends JsonResource
             // CR-9 — a club ABCIN already knew about never owes the
             // ₦60,000 registration fee.
             'is_existing' => $this->is_existing,
+            // An imported club with no login yet — Clubs Management offers
+            // "Register" instead of the usual View/Suspend actions.
+            'is_claimed' => $this->user_id !== null,
             'registration_fee_paid' => app(PaymentService::class)->hasPaidRegistration($this->resource),
             'renewal_due_at' => app(PaymentService::class)->renewalDueDate($this->resource)?->toDateString(),
             // CR-8 — an overdue club is read-only everywhere except paying
