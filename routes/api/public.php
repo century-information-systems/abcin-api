@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Api\PublicClubController;
+use App\Http\Controllers\Api\StateController;
 use Illuminate\Support\Facades\Route;
 
 // CR-11 — public, logged-out-visible content. No auth; see PublicClubResource
@@ -10,4 +11,7 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('public')->group(function () {
     Route::get('clubs', [PublicClubController::class, 'index']);
     Route::get('clubs/{club}', [PublicClubController::class, 'show']);
+
+    // Static reference list for state dropdowns (registration, admin forms).
+    Route::get('states', [StateController::class, 'index']);
 });

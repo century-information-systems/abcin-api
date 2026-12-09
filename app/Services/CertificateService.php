@@ -40,7 +40,7 @@ class CertificateService
     private function feeLabel(PaymentType $type): string
     {
         return match ($type) {
-            PaymentType::ClubRegistration => 'Registration',
+            PaymentType::ClubRegistration => 'Annual Registration Fee',
             PaymentType::ClubRenewal => 'Annual Renewal',
             default => 'Payment',
         };

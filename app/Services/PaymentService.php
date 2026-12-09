@@ -118,7 +118,12 @@ class PaymentService
             /** @var Payment $locked */
             $locked = Payment::whereKey($payment->id)->lockForUpdate()->firstOrFail();
 
-            if ($locked->status !== PaymentStatus::Pending) {
+            // Completed is final; Pending and Failed are both re-checked
+            // against Paystack — a Failed row can still be genuinely paid
+            // if our own earlier read raced an in-flight settlement (see
+            // applyVerification()), so the retry button must be able to
+            // resurrect it rather than being a permanent dead end.
+            if ($locked->status === PaymentStatus::Completed) {
                 return $locked;
             }
 
@@ -146,7 +151,7 @@ class PaymentService
         DB::transaction(function () use ($reference) {
             $payment = Payment::where('paystack_reference', $reference)->lockForUpdate()->first();
 
-            if (! $payment || $payment->status !== PaymentStatus::Pending) {
+            if (! $payment || $payment->status === PaymentStatus::Completed) {
                 return;
             }
 
@@ -157,14 +162,40 @@ class PaymentService
     }
 
     /**
+     * Paystack statuses that mean the transaction is genuinely, permanently
+     * over without payment — as opposed to e.g. "processing"/"pending"/
+     * "ongoing"/"queued", which mean settlement just hasn't finished yet.
+     * Treating those transient states as a hard failure is exactly what
+     * caused payments to get stuck "unpaid" forever even after the money
+     * went through: once a row was wrongly marked Failed, both verify()
+     * and the webhook used to skip it for good.
+     *
+     * @var list<string>
+     */
+    private const TERMINAL_FAILURE_STATUSES = ['abandoned', 'failed', 'reversed'];
+
+    /**
      * @param  array<string, mixed>  $verified
      */
     private function applyVerification(Payment $payment, array $verified): Payment
     {
-        if (($verified['status'] ?? null) !== 'success' || (int) ($verified['amount'] ?? -1) !== $payment->amount) {
+        $status = $verified['status'] ?? null;
+        $amountMatches = (int) ($verified['amount'] ?? -1) === $payment->amount;
+
+        if ($status === 'success' && $amountMatches) {
+            // Falls through to the completed path below.
+        } elseif (in_array($status, self::TERMINAL_FAILURE_STATUSES, true) || ($status === 'success' && ! $amountMatches)) {
             // Freeing slot_key lets a genuine retry claim the same slot.
             $payment->update(['status' => PaymentStatus::Failed->value, 'slot_key' => null]);
-            Log::info("Paystack payment failed verification: {$payment->id}");
+            Log::info("Paystack payment failed verification: {$payment->id} (status={$status})");
+
+            return $payment->fresh();
+        } else {
+            // Transient/ambiguous response (processing, pending, ongoing,
+            // queued, or anything else Paystack hasn't settled yet) — leave
+            // the row exactly as it was so it can be re-verified later,
+            // rather than guessing it failed.
+            Log::info("Paystack payment still unsettled: {$payment->id} (status={$status})");
 
             return $payment->fresh();
         }

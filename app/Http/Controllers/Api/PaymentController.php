@@ -19,6 +19,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Payments. A payer (Club: registration/renewal; Player: dues) creates and
@@ -122,6 +123,26 @@ class PaymentController extends Controller
         }
 
         return response()->json(['success' => true, 'message' => 'OK', 'data' => $dataUrl]);
+    }
+
+    /**
+     * GET /payments/{payment}/certificate — the real file, streamed inline
+     * instead of base64 JSON; see FileStorageService::privateStreamResponse().
+     */
+    public function certificateFile(Payment $payment): StreamedResponse|JsonResponse
+    {
+        Gate::authorize('view', $payment);
+
+        $response = app(FileStorageService::class)->privateStreamResponse(
+            $payment->certificate_path,
+            "abcin-certificate-{$payment->id}.pdf",
+        );
+
+        if (! $response) {
+            return $this->notFound('No certificate is available for this payment yet.');
+        }
+
+        return $response;
     }
 
     /**

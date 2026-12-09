@@ -17,4 +17,5 @@ Route::middleware('auth:sanctum')->prefix('payments')->group(function () {
     Route::post('paystack/initialize', [PaymentController::class, 'initializePaystack']);
     Route::post('{payment}/verify', [PaymentController::class, 'verify']);
     Route::get('{payment}/certificate/base64', [PaymentController::class, 'certificate']);
+    Route::get('{payment}/certificate', [PaymentController::class, 'certificateFile']);
 });

@@ -437,6 +437,36 @@ class PaymentTest extends TestCase
         $this->assertNull($fresh->slot_key); // slot freed for a retry
     }
 
+    public function test_a_transient_paystack_status_leaves_the_payment_pending_for_a_later_retry(): void
+    {
+        $club = Club::factory()->create();
+        $payment = Payment::factory()->pending()->registration()
+            ->create(['payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id, 'paystack_reference' => 'PROCESSING-REF']);
+
+        $this->fakePaystackVerify('processing', $payment->amount);
+        Sanctum::actingAs($club->user);
+
+        $this->postJson("/api/v1/payments/{$payment->id}/verify")
+            ->assertOk()->assertJsonPath('data.status', 'pending');
+
+        $this->assertSame('pending', $payment->fresh()->status->value);
+    }
+
+    public function test_a_wrongly_failed_payment_is_resurrected_to_completed_once_paystack_confirms_success(): void
+    {
+        $club = Club::factory()->create();
+        $payment = Payment::factory()->failed()->registration()
+            ->create(['payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id, 'paystack_reference' => 'RESURRECT-REF']);
+
+        $this->fakePaystackVerify('success', $payment->amount);
+        Sanctum::actingAs($club->user);
+
+        $this->postJson("/api/v1/payments/{$payment->id}/verify")
+            ->assertOk()->assertJsonPath('data.status', 'completed');
+
+        $this->assertSame('completed', $payment->fresh()->status->value);
+    }
+
     public function test_webhook_is_idempotent_for_an_already_completed_payment(): void
     {
         $club = Club::factory()->create();
@@ -498,6 +528,22 @@ class PaymentTest extends TestCase
                 ->where('data', fn ($d) => str_starts_with($d, 'data:application/pdf;base64,'))->etc());
     }
 
+    public function test_the_certificate_file_streams_as_a_real_pdf_not_a_base64_json_blob(): void
+    {
+        $club = Club::factory()->create();
+        $payment = Payment::factory()->pending()->registration()
+            ->create(['payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id, 'paystack_reference' => 'STREAM-REF']);
+
+        $this->fakePaystackVerify('success', $payment->amount);
+        $this->postSignedWebhook('STREAM-REF')->assertOk();
+
+        Sanctum::actingAs($club->user);
+        $response = $this->get("/api/v1/payments/{$payment->id}/certificate");
+
+        $response->assertOk();
+        $this->assertStringContainsString('application/pdf', $response->headers->get('Content-Type'));
+    }
+
     public function test_no_certificate_before_the_payment_completes(): void
     {
         $club = Club::factory()->create();
@@ -506,6 +552,7 @@ class PaymentTest extends TestCase
 
         Sanctum::actingAs($club->user);
         $this->getJson("/api/v1/payments/{$payment->id}/certificate/base64")->assertNotFound();
+        $this->getJson("/api/v1/payments/{$payment->id}/certificate")->assertNotFound();
     }
 
     // --- Summary -----------------------------------------------------------------

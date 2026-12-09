@@ -6,6 +6,7 @@ namespace App\Services;
 
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * File uploads, following the Century house pattern (see artisan-api):
@@ -65,6 +66,24 @@ class FileStorageService
         };
 
         return 'data:'.$mime.';base64,'.base64_encode((string) Storage::disk(self::PRIVATE_DISK)->get($path));
+    }
+
+    /**
+     * A private file streamed as a real binary response (inline, so the
+     * browser renders it rather than forcing a download) instead of a
+     * base64 `data:` URL. Several browsers — Safari in particular — refuse
+     * or silently fail a top-level `window.open()` navigation to a `data:`
+     * URI, and base64's ~33% size inflation makes that worse for a
+     * multi-page PDF with an embedded logo. Returns null if the file is
+     * missing so the controller can 404 the same way privateDataUrl() did.
+     */
+    public function privateStreamResponse(?string $path, string $downloadName): ?StreamedResponse
+    {
+        if ($path === null || $path === '' || ! Storage::disk(self::PRIVATE_DISK)->exists($path)) {
+            return null;
+        }
+
+        return Storage::disk(self::PRIVATE_DISK)->response($path, $downloadName, [], 'inline');
     }
 
     public function deletePublic(?string $path): void
