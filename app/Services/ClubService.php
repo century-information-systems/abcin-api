@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Services\Concerns\EnforcesMembershipRules;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -46,15 +47,17 @@ class ClubService
      */
     public function createForUser(User $user, array $data): Club
     {
-        $club = Club::create([
-            'user_id' => $user->id,
-            'name' => $data['club_name'],
-            'address' => $data['club_address'],
-            'state' => $data['club_state'] ?? null,
-            'chairman_name' => $data['chairman_name'],
-            'registration_date' => now()->toDateString(),
-            'status' => ClubStatus::Pending,
-        ]);
+        $club = isset($data['existing_club_id'])
+            ? $this->claimExisting((int) $data['existing_club_id'], $user, $data)
+            : Club::create([
+                'user_id' => $user->id,
+                'name' => $data['club_name'],
+                'address' => $data['club_address'],
+                'state' => $data['club_state'] ?? null,
+                'chairman_name' => $data['chairman_name'],
+                'registration_date' => now()->toDateString(),
+                'status' => ClubStatus::Pending,
+            ]);
 
         // Files go in the club's own folder, so they're stored once the id exists.
         $this->pendingClubId = $club->id;
@@ -84,6 +87,36 @@ class ClubService
         }
 
         Log::info("Club created: {$club->id} for user {$user->id}");
+
+        return $club;
+    }
+
+    /**
+     * Attaches a new account to an imported-but-unclaimed club instead of
+     * creating a second, duplicate record for the same real-world club.
+     * Re-checks `user_id IS NULL` here (not just in RegisterRequest) so a
+     * second registration racing against the first still fails cleanly
+     * rather than both succeeding against the same row.
+     *
+     * @param  array<string, mixed>  $data  validated RegisterRequest data
+     */
+    private function claimExisting(int $clubId, User $user, array $data): Club
+    {
+        $club = Club::whereNull('user_id')->find($clubId);
+
+        if (! $club) {
+            throw new \InvalidArgumentException('That club has already been claimed by another account.');
+        }
+
+        $club->update([
+            'user_id' => $user->id,
+            'name' => $data['club_name'] ?? $club->name,
+            'address' => $data['club_address'],
+            'state' => $data['club_state'] ?? $club->state,
+            'chairman_name' => $data['chairman_name'],
+            'registration_date' => now()->toDateString(),
+            'status' => ClubStatus::Pending,
+        ]);
 
         return $club;
     }
@@ -356,6 +389,26 @@ class ClubService
             ->withCount(['memberships as members_count' => fn ($q) => $q->where('status', '!=', MembershipStatus::Rejected)])
             ->with(['officials' => fn ($q) => $q->where('show_publicly', true)->orderBy('sort_order')])
             ->findOrFail($id);
+    }
+
+    /**
+     * Clubs ABCIN already knows about from a paper-registry import (see
+     * Abcin2026ClubRegistryImportSeeder) but that nobody has claimed with a
+     * login yet — offered as a pick-list on the club registration form so a
+     * real club doesn't end up as a duplicate of its own imported record.
+     * Public (no auth): a club needs this list before it has an account.
+     *
+     * @return Collection<int, Club>
+     */
+    public function unclaimed(?string $search = null): Collection
+    {
+        return Club::query()
+            ->whereNull('user_id')
+            ->where('is_existing', true)
+            ->when($search, fn ($q, $s) => $q->where('name', 'like', "%{$s}%"))
+            ->orderBy('name')
+            ->limit(500)
+            ->get(['id', 'name', 'state']);
     }
 
     // --- CR-12: club excos --------------------------------------------------
