@@ -88,8 +88,16 @@ class PaymentService
                 ]);
             }
 
+            // The payer's callback page (PaymentCallbackComponent) has no
+            // other way to know which Payment row to verify — Paystack's
+            // own redirect only ever appends its own trxref/reference, not
+            // our id. Append it to whatever callback_url the frontend
+            // supplied before Paystack adds its params on top.
+            $separator = str_contains($callbackUrl, '?') ? '&' : '?';
+            $callbackUrlWithPaymentId = "{$callbackUrl}{$separator}payment_id={$payment->id}";
+
             try {
-                $data = $this->paystack->initializeTransaction($email, $amount, $reference, $callbackUrl);
+                $data = $this->paystack->initializeTransaction($email, $amount, $reference, $callbackUrlWithPaymentId);
             } catch (\Throwable $e) {
                 if (! $existing) {
                     $payment->delete();

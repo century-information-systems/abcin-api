@@ -75,6 +75,28 @@ class PaymentTest extends TestCase
 
     // --- Club registration (fixed amount, approval gate) -----------------------
 
+    public function test_the_callback_url_sent_to_paystack_carries_the_payment_id(): void
+    {
+        $club = Club::factory()->pending()->create();
+        Sanctum::actingAs($club->user);
+
+        $fake = Mockery::mock(PaystackClient::class);
+        $fake->shouldReceive('initializeTransaction')
+            ->once()
+            ->withArgs(function (string $email, int $amount, string $reference, string $callbackUrl) {
+                $payment = Payment::where('type', 'club_registration')->sole();
+
+                return $callbackUrl === "http://localhost:4210/payments/callback?payment_id={$payment->id}";
+            })
+            ->andReturn(['authorization_url' => 'https://paystack.test/REF']);
+        $this->app->instance(PaystackClient::class, $fake);
+
+        $this->postJson('/api/v1/payments/paystack/initialize', [
+            'type' => 'club_registration',
+            'callback_url' => 'http://localhost:4210/payments/callback',
+        ])->assertOk()->assertJsonStructure(['data' => ['payment_id']]);
+    }
+
     public function test_club_registration_charges_the_fixed_configured_amount(): void
     {
         $club = Club::factory()->pending()->create();
