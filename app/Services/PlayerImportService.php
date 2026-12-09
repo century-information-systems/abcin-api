@@ -8,10 +8,13 @@ use App\Enums\ClubStatus;
 use App\Enums\MembershipStatus;
 use App\Enums\MembershipType;
 use App\Enums\PlayerCategory;
+use App\Enums\Role;
 use App\Models\Club;
 use App\Models\Membership;
 use App\Models\Player;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -82,6 +85,10 @@ class PlayerImportService
                             'status' => 'pending',
                         ]);
                         $created++;
+                    }
+
+                    if (! $player->user_id && $phone) {
+                        $this->createLoginForImportedPlayer($player, $name, $phone);
                     }
 
                     if ($onlyClub) {
@@ -167,6 +174,33 @@ class PlayerImportService
         fclose($handle);
 
         return $rows;
+    }
+
+    /**
+     * Uploaded players had no way to log in at all — this gives them one
+     * immediately: the account's password starts out as their own phone
+     * number (hashed), with `must_change_password` set so the first login
+     * forces them to pick a real one. If a `User` with this phone already
+     * exists (e.g. they were imported twice under slightly different
+     * names), reuse it instead of creating a second login for the same
+     * phone number.
+     */
+    private function createLoginForImportedPlayer(Player $player, string $name, string $phone): void
+    {
+        $user = User::where('phone', $phone)->first();
+
+        if (! $user) {
+            $user = User::create([
+                'name' => $name,
+                'phone' => $phone,
+                'password' => Hash::make($phone),
+                'status' => 'active',
+                'must_change_password' => true,
+            ]);
+            $user->assignRole(Role::Player->value);
+        }
+
+        $player->forceFill(['user_id' => $user->id])->save();
     }
 
     /** Matches an existing club by a normalized name, or creates a pending unclaimed one. */

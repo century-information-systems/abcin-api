@@ -13,6 +13,7 @@ use App\Models\User;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Hash;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -97,6 +98,42 @@ class PlayerImportTest extends TestCase
         ])]);
 
         $response->assertForbidden();
+    }
+
+    public function test_an_imported_player_gets_a_login_account_keyed_by_their_phone_as_password(): void
+    {
+        $club = Club::factory()->create();
+        $this->payRegistration($club);
+        Sanctum::actingAs($club->user);
+
+        $this->post("/api/v1/clubs/{$club->id}/members/import", ['file' => $this->csv([
+            ['name' => 'Ada Lovelace', 'phone' => '08011112222', 'category' => 'active'],
+        ])])->assertOk();
+
+        $player = Player::where('name', 'Ada Lovelace')->firstOrFail();
+        $this->assertNotNull($player->user_id);
+
+        $user = User::find($player->user_id);
+        $this->assertSame('active', $user->status);
+        $this->assertTrue($user->must_change_password);
+        $this->assertTrue($user->hasRole('player'));
+        $this->assertTrue(Hash::check('08011112222', $user->password));
+
+        $this->postJson('/api/v1/auth/login', ['identifier' => '08011112222', 'password' => '08011112222'])
+            ->assertOk();
+    }
+
+    public function test_reimporting_the_same_player_does_not_create_a_second_login_account(): void
+    {
+        $club = Club::factory()->create();
+        $this->payRegistration($club);
+        Sanctum::actingAs($club->user);
+
+        $row = ['name' => 'Ada Lovelace', 'phone' => '08011112222', 'category' => 'active'];
+        $this->post("/api/v1/clubs/{$club->id}/members/import", ['file' => $this->csv([$row])])->assertOk();
+        $this->post("/api/v1/clubs/{$club->id}/members/import", ['file' => $this->csv([$row])])->assertOk();
+
+        $this->assertSame(1, User::where('phone', '08011112222')->count());
     }
 
     public function test_reimporting_the_same_rows_is_idempotent_and_only_reports_matches(): void

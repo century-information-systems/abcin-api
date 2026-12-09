@@ -11,6 +11,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Password;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 class AuthTest extends TestCase
@@ -269,6 +270,36 @@ class AuthTest extends TestCase
         ]);
 
         $response->assertStatus(400)->assertJsonPath('success', false);
+    }
+
+    public function test_an_authenticated_user_can_change_their_own_password(): void
+    {
+        $user = User::factory()->create(['status' => 'active', 'password' => Hash::make('oldpassword1')]);
+        Sanctum::actingAs($user);
+
+        $this->patchJson('/api/v1/auth/password', [
+            'current_password' => 'oldpassword1',
+            'password' => 'newpassword1',
+            'password_confirmation' => 'newpassword1',
+        ])->assertOk()->assertJsonPath('success', true);
+
+        $fresh = $user->fresh();
+        $this->assertTrue(Hash::check('newpassword1', $fresh->password));
+        $this->assertFalse($fresh->must_change_password);
+    }
+
+    public function test_changing_password_with_the_wrong_current_password_is_rejected(): void
+    {
+        $user = User::factory()->create(['status' => 'active', 'password' => Hash::make('oldpassword1')]);
+        Sanctum::actingAs($user);
+
+        $this->patchJson('/api/v1/auth/password', [
+            'current_password' => 'wrong-password',
+            'password' => 'newpassword1',
+            'password_confirmation' => 'newpassword1',
+        ])->assertStatus(400)->assertJsonPath('success', false);
+
+        $this->assertTrue(Hash::check('oldpassword1', $user->fresh()->password));
     }
 
     /**

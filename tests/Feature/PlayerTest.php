@@ -93,6 +93,43 @@ class PlayerTest extends TestCase
         $this->postJson("/api/v1/players/{$player->id}/suspend")->assertForbidden();
     }
 
+    // --- Admin account management (Super Admin only) -----------------------
+
+    public function test_super_admin_can_edit_an_imported_players_login_account(): void
+    {
+        $user = User::factory()->create(['phone' => '08011112222', 'must_change_password' => true]);
+        $player = Player::factory()->create(['user_id' => $user->id]);
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $this->patchJson("/api/v1/players/{$player->id}/account", [
+            'email' => 'newemail@example.com',
+            'password' => 'brandnewpass1',
+            'password_confirmation' => 'brandnewpass1',
+        ])->assertOk()->assertJsonPath('data.account_email', 'newemail@example.com');
+
+        $fresh = $user->fresh();
+        $this->assertSame('newemail@example.com', $fresh->email);
+        $this->assertFalse($fresh->must_change_password);
+    }
+
+    public function test_secretary_cannot_edit_a_players_login_account(): void
+    {
+        $player = Player::factory()->create(['user_id' => User::factory()->create()->id]);
+        Sanctum::actingAs($this->userWithRole(Role::Secretary));
+
+        $this->patchJson("/api/v1/players/{$player->id}/account", ['email' => 'x@example.com'])
+            ->assertForbidden();
+    }
+
+    public function test_a_player_cannot_edit_their_own_login_account_via_the_admin_endpoint(): void
+    {
+        $player = Player::factory()->create(['user_id' => User::factory()->create()->id]);
+        Sanctum::actingAs($player->user);
+
+        $this->patchJson("/api/v1/players/{$player->id}/account", ['email' => 'x@example.com'])
+            ->assertForbidden();
+    }
+
     // --- Verification -----------------------------------------------------
 
     public function test_a_player_with_no_nin_cannot_be_verified(): void

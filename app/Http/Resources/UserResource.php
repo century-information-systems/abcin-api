@@ -21,6 +21,7 @@ class UserResource extends JsonResource
             'phone' => $this->phone,
             'role' => $this->primaryRoleName(),
             'status' => $this->status,
+            'must_change_password' => $this->must_change_password,
             // Club accounts: the club they manage (load 'club' to include it).
             'club' => new ClubResource($this->whenLoaded('club')),
             // Player accounts: their player profile (load 'player' to include it).

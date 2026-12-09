@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ChangePasswordRequest;
 use App\Http\Requests\ForgotPasswordRequest;
 use App\Http\Requests\LoginRequest;
 use App\Http\Requests\RegisterRequest;
@@ -131,6 +132,22 @@ class AuthController extends Controller
                 'permissions' => $user->getAllPermissions()->pluck('name'),
             ],
         ]);
+    }
+
+    /** PATCH /auth/password — self-service change, also how a forced (must_change_password) change is cleared. */
+    public function changePassword(ChangePasswordRequest $request): JsonResponse
+    {
+        try {
+            $this->authService->changePassword(
+                $request->user(),
+                $request->string('current_password')->value(),
+                $request->string('password')->value(),
+            );
+
+            return response()->json(['success' => true, 'message' => 'Password updated.']);
+        } catch (\InvalidArgumentException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 400);
+        }
     }
 
     public function forgotPassword(ForgotPasswordRequest $request): JsonResponse

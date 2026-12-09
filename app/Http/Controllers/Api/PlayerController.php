@@ -9,6 +9,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\ImportPlayersRequest;
 use App\Http\Requests\ListPlayersRequest;
 use App\Http\Requests\RequestMembershipRequest;
+use App\Http\Requests\UpdatePlayerAccountRequest;
 use App\Http\Requests\UpdatePlayerRequest;
 use App\Http\Resources\MemberResource;
 use App\Http\Resources\PlayerResource;
@@ -46,7 +47,7 @@ class PlayerController extends Controller
     {
         Gate::authorize('view', $player);
 
-        return $this->ok(new PlayerResource($player->load('memberships.club')));
+        return $this->ok(new PlayerResource($player->load('memberships.club', 'user')));
     }
 
     /** PATCH /players/{player} — profile fields only, never status or player_code. */
@@ -55,6 +56,14 @@ class PlayerController extends Controller
         Gate::authorize('update', $player);
 
         return $this->ok(new PlayerResource($this->playerService->update($player, $request->validated())), 'Player updated.');
+    }
+
+    /** PATCH /players/{player}/account — Super Admin editing the linked login (email/phone/password). */
+    public function updateAccount(UpdatePlayerAccountRequest $request, Player $player): JsonResponse
+    {
+        $updated = $this->playerService->updateAccount($player, $request->validated());
+
+        return $this->ok(new PlayerResource($updated->load('user')), 'Account updated.');
     }
 
     /** POST /players/{player}/verify — confirms identity (requires a NIN), flips status to active, mints the player code. */

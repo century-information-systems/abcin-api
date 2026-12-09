@@ -60,6 +60,16 @@ class PlayerPolicy
         return $user->hasAnyRole([Role::SuperAdmin->value, Role::Secretary->value]);
     }
 
+    /**
+     * Editing another person's own login credentials (email/phone/
+     * password on the User a Player is linked to) is more sensitive than
+     * editing their profile fields — Super Admin only, not Secretary.
+     */
+    public function manageAccount(User $user): bool
+    {
+        return $user->hasRole(Role::SuperAdmin->value);
+    }
+
     private function isOwnedBy(User $user, Player $player): bool
     {
         return $player->user_id !== null && $player->user_id === $user->id;

@@ -12,6 +12,7 @@ Route::middleware('auth:sanctum')->prefix('players')->group(function () {
     Route::post('import', [PlayerController::class, 'import']);
     Route::get('{player}', [PlayerController::class, 'show']);
     Route::patch('{player}', [PlayerController::class, 'update']);
+    Route::patch('{player}/account', [PlayerController::class, 'updateAccount']);
     Route::post('{player}/verify', [PlayerController::class, 'verify']);
     Route::post('{player}/suspend', [PlayerController::class, 'suspend']);
     Route::post('{player}/memberships', [PlayerController::class, 'requestMembership']);

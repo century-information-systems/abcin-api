@@ -33,6 +33,14 @@ class PlayerResource extends JsonResource
             'photo_url' => app(FileStorageService::class)->publicUrl($this->photo_path),
             'verified_at' => $this->verified_at?->toISOString(),
             'memberships' => MemberResource::collection($this->whenLoaded('memberships')),
+            // The linked login account — set for every player once
+            // PlayerImportService/createForUser links one. account_* mirror
+            // the User's own email/phone, which can differ from the
+            // player-profile fields above.
+            'has_login' => $this->user_id !== null,
+            'account_email' => $this->whenLoaded('user', fn () => $this->user?->email),
+            'account_phone' => $this->whenLoaded('user', fn () => $this->user?->phone),
+            'must_change_password' => $this->whenLoaded('user', fn () => $this->user?->must_change_password ?? false),
         ];
     }
 }

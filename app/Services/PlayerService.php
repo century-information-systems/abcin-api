@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Enums\MembershipStatus;
 use App\Enums\MembershipType;
+use App\Enums\Role;
 use App\Models\Club;
 use App\Models\Membership;
 use App\Models\Player;
@@ -13,7 +14,9 @@ use App\Models\User;
 use App\Services\Concerns\EnforcesMembershipRules;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class PlayerService
 {
@@ -76,6 +79,53 @@ class PlayerService
         Log::info("Player created: {$player->id} for user {$user->id}");
 
         return $player;
+    }
+
+    /**
+     * Super Admin editing the login account linked to a Player — email,
+     * phone, and/or password. If the Player has no account yet (uploaded
+     * but never given one — shouldn't happen once PlayerImportService
+     * always creates one, but covers any older/orphaned row), one is
+     * created here instead, following the same shape as an imported
+     * player's auto-created account.
+     *
+     * @param  array<string, mixed>  $data  validated UpdatePlayerAccountRequest data
+     */
+    public function updateAccount(Player $player, array $data): Player
+    {
+        $user = $player->user;
+
+        if (! $user) {
+            $user = User::create([
+                'name' => $data['name'] ?? $player->name,
+                'email' => $data['email'] ?? null,
+                'phone' => $data['phone'] ?? $player->phone,
+                'password' => Hash::make($data['password'] ?? $player->phone ?? Str::random(32)),
+                'status' => 'active',
+                'must_change_password' => ! isset($data['password']),
+            ]);
+            $user->assignRole(Role::Player->value);
+            $player->forceFill(['user_id' => $user->id])->save();
+
+            return $player->fresh('user');
+        }
+
+        $user->fill(array_filter([
+            'name' => $data['name'] ?? null,
+            'email' => $data['email'] ?? null,
+            'phone' => $data['phone'] ?? null,
+        ], fn ($value) => $value !== null));
+
+        if (! empty($data['password'])) {
+            $user->password = Hash::make($data['password']);
+            $user->must_change_password = false;
+        }
+
+        $user->save();
+
+        Log::info("Player account updated by admin: player {$player->id}, user {$user->id}");
+
+        return $player->fresh('user');
     }
 
     /**

@@ -214,6 +214,26 @@ class AuthService
     }
 
     /**
+     * The authenticated self-service path — covers both an ordinary
+     * "change my password" and the forced change an imported player hits
+     * on first login (current password is still required either way; an
+     * imported player's current password is simply their own phone
+     * number, which they already just typed in to log in).
+     *
+     * @throws \InvalidArgumentException
+     */
+    public function changePassword(User $user, string $currentPassword, string $newPassword): void
+    {
+        if (! Hash::check($currentPassword, $user->password)) {
+            throw new \InvalidArgumentException('Your current password is incorrect.');
+        }
+
+        $user->forceFill(['password' => Hash::make($newPassword), 'must_change_password' => false])->save();
+
+        Log::info("Password changed for user: {$user->id}");
+    }
+
+    /**
      * Find-or-create a user from a verified Google profile and log them in.
      * ABCIN only allows Google sign-in for the Player role.
      */
