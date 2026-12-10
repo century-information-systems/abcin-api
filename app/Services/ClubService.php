@@ -555,6 +555,7 @@ class ClubService
             'sort_order' => $data['sort_order'] ?? 0,
             'show_publicly' => $data['show_publicly'] ?? true,
             'photo_path' => $this->storeIfPresent($data['photo'] ?? null, $folder, public: true),
+            'id_document_path' => $this->storeIfPresent($data['id_document'] ?? null, $folder),
         ]);
 
         Log::info("Club official added: {$official->id} to club {$club->id}");
@@ -568,7 +569,9 @@ class ClubService
     public function updateOfficial(ClubOfficial $official, array $data): ClubOfficial
     {
         $oldPhoto = $official->photo_path;
+        $oldIdDocument = $official->id_document_path;
         $newPhotoPath = null;
+        $newIdDocumentPath = null;
 
         $official->fill(array_intersect_key($data, array_flip(['name', 'role', 'title', 'phone', 'address', 'sort_order', 'show_publicly'])));
 
@@ -577,10 +580,19 @@ class ClubService
             $official->photo_path = $newPhotoPath = $this->files->storePublic($data['photo'], $folder);
         }
 
+        if (isset($data['id_document'])) {
+            $folder = self::folder($official->club).'/officials';
+            $official->id_document_path = $newIdDocumentPath = $this->files->storePrivate($data['id_document'], $folder);
+        }
+
         $official->save();
 
         if ($newPhotoPath !== null) {
             $this->files->deletePublic($oldPhoto);
+        }
+
+        if ($newIdDocumentPath !== null) {
+            $this->files->deletePrivate($oldIdDocument);
         }
 
         Log::info("Club official updated: {$official->id}");
@@ -591,8 +603,10 @@ class ClubService
     public function removeOfficial(ClubOfficial $official): void
     {
         $photo = $official->photo_path;
+        $idDocument = $official->id_document_path;
         $official->delete();
         $this->files->deletePublic($photo);
+        $this->files->deletePrivate($idDocument);
 
         Log::info("Club official removed: {$official->id} from club {$official->club_id}");
     }
