@@ -156,6 +156,90 @@ class PlayerImportTest extends TestCase
         $this->assertSame(1, Membership::where('club_id', $club->id)->count());
     }
 
+    public function test_the_preview_endpoint_reports_new_clubs_without_writing_anything(): void
+    {
+        Club::factory()->create(['name' => 'Lagos Badminton Club']);
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $csv = $this->csv([
+            ['name' => 'Ada Lovelace', 'primary_club' => 'LAGOS BC', 'phone' => '08011112222', 'category' => 'active'],
+            ['name' => 'Chidi Okafor', 'primary_club' => 'Gombe Badminton Club', 'phone' => '08033334444', 'category' => 'veteran'],
+        ]);
+
+        $response = $this->post('/api/v1/players/import/preview', ['file' => $csv]);
+
+        $response->assertOk()
+            ->assertJsonPath('data.matched_clubs', ['LAGOS BC'])
+            ->assertJsonPath('data.new_clubs', ['Gombe Badminton Club']);
+
+        $this->assertDatabaseMissing('players', ['name' => 'Ada Lovelace']);
+        $this->assertDatabaseMissing('clubs', ['name' => 'Gombe Badminton Club']);
+    }
+
+    public function test_excluding_a_new_club_after_preview_skips_its_membership_but_still_imports_the_player(): void
+    {
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $csv = $this->csv([
+            ['name' => 'Chidi Okafor', 'primary_club' => 'Gombe Badminton Club', 'phone' => '08033334444', 'category' => 'veteran'],
+        ]);
+
+        $response = $this->post('/api/v1/players/import', [
+            'file' => $csv,
+            'exclude_clubs' => ['Gombe Badminton Club'],
+        ]);
+
+        $response->assertOk()->assertJsonPath('data.created', 1)->assertJsonPath('data.memberships', 0);
+
+        $this->assertDatabaseHas('players', ['name' => 'Chidi Okafor']);
+        $this->assertDatabaseMissing('clubs', ['name' => 'Gombe Badminton Club']);
+    }
+
+    public function test_player_only_mode_never_creates_a_club_and_skips_the_membership_instead(): void
+    {
+        $known = Club::factory()->create(['name' => 'Lagos Badminton Club']);
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $csv = $this->csv([
+            ['name' => 'Ada Lovelace', 'primary_club' => 'LAGOS BC', 'phone' => '08011112222', 'category' => 'active'],
+            ['name' => 'Chidi Okafor', 'primary_club' => 'Gombe Badminton Club', 'phone' => '08033334444', 'category' => 'veteran'],
+        ]);
+
+        $response = $this->post('/api/v1/players/import', ['file' => $csv, 'mode' => 'player']);
+
+        $response->assertOk()->assertJsonPath('data.created', 2);
+
+        $ada = Player::where('name', 'Ada Lovelace')->firstOrFail();
+        $this->assertDatabaseHas('memberships', ['player_id' => $ada->id, 'club_id' => $known->id]);
+
+        $this->assertDatabaseMissing('clubs', ['name' => 'Gombe Badminton Club']);
+        $chidi = Player::where('name', 'Chidi Okafor')->firstOrFail();
+        $this->assertSame(0, Membership::where('player_id', $chidi->id)->count());
+    }
+
+    public function test_a_club_only_file_creates_and_updates_clubs_without_touching_players(): void
+    {
+        $existing = Club::factory()->create(['name' => 'Lagos Badminton Club', 'state' => null]);
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $path = tempnam(sys_get_temp_dir(), 'clubs').'.csv';
+        $handle = fopen($path, 'w');
+        fputcsv($handle, ['name', 'state', 'address', 'chairman_name']);
+        fputcsv($handle, ['LAGOS BC', 'Lagos', '', '']);
+        fputcsv($handle, ['Kano Badminton Club', 'Kano', '12 Race Course Road', 'Musa Ibrahim']);
+        fclose($handle);
+        $csv = new UploadedFile($path, 'clubs.csv', 'text/csv', null, true);
+
+        $response = $this->post('/api/v1/clubs/import', ['file' => $csv]);
+
+        $response->assertOk()->assertJsonPath('data.created', 1)->assertJsonPath('data.updated', 1);
+
+        $this->assertSame('Lagos', $existing->fresh()->state);
+        $this->assertDatabaseHas('clubs', [
+            'name' => 'Kano Badminton Club', 'state' => 'Kano', 'chairman_name' => 'Musa Ibrahim',
+        ]);
+    }
+
     /** @param  list<array<string, string>>  $rows */
     private function csv(array $rows): UploadedFile
     {

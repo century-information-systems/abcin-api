@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ImportClubsRequest;
 use App\Http\Requests\ListClubsRequest;
 use App\Http\Requests\RegisterExistingClubRequest;
 use App\Http\Requests\UpdateClubRequest;
 use App\Http\Resources\ClubResource;
 use App\Models\Club;
 use App\Models\ClubOfficial;
+use App\Services\ClubImportService;
 use App\Services\ClubService;
 use App\Services\FileStorageService;
 use Illuminate\Http\JsonResponse;
@@ -23,16 +25,34 @@ use Illuminate\Validation\ValidationException;
  */
 class ClubController extends Controller
 {
-    public function __construct(private readonly ClubService $clubService) {}
+    public function __construct(
+        private readonly ClubService $clubService,
+        private readonly ClubImportService $clubImport,
+    ) {}
 
-    /** GET /clubs — Super Admin / Secretary listing (search, status, paginated). */
+    /** GET /clubs — Super Admin / Secretary / Coordinator listing (search, status, paginated). */
     public function index(ListClubsRequest $request): JsonResponse
     {
         Gate::authorize('viewAny', Club::class);
 
-        $clubs = $this->clubService->list($request->validated());
+        $clubs = $this->clubService->list($request->validated(), $request->user());
 
         return $this->paginated($clubs, ClubResource::collection($clubs->items()));
+    }
+
+    /**
+     * POST /clubs/import — a club-only file (name, state, address,
+     * chairman_name). A matching name updates that club; an unmatched name
+     * creates a new pending, unclaimed one — no new-club confirmation
+     * needed here, since every row IS deliberately a club.
+     */
+    public function import(ImportClubsRequest $request): JsonResponse
+    {
+        Gate::authorize('import', Club::class);
+
+        $report = $this->clubImport->importFromFile($request->file('file')->getRealPath());
+
+        return $this->ok($report, 'Import complete.');
     }
 
     /** GET /clubs/{club} */
