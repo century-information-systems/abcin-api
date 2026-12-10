@@ -73,6 +73,12 @@ class User extends Authenticatable
         return $this->hasOne(Player::class);
     }
 
+    /** The coordinator record this account was assigned (Coordinator role). */
+    public function coordinator(): HasOne
+    {
+        return $this->hasOne(Coordinator::class);
+    }
+
     /**
      * The single role this user was registered as (club/player/super_admin/...).
      * Spatie supports multiple roles per user, but ABCIN assigns exactly one.

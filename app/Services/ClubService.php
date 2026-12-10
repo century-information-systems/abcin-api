@@ -13,6 +13,7 @@ use App\Enums\Role;
 use App\Models\Club;
 use App\Models\ClubOfficial;
 use App\Models\Membership;
+use App\Models\Payment;
 use App\Models\Player;
 use App\Models\User;
 use App\Services\Concerns\EnforcesMembershipRules;
@@ -181,7 +182,7 @@ class ClubService
      *
      * @param  array{search?: string|null, status?: string|null, per_page?: int|null}  $filters
      */
-    public function list(array $filters): LengthAwarePaginator
+    public function list(array $filters, User $user): LengthAwarePaginator
     {
         return Club::query()
             ->withCount(['memberships as members_count' => fn ($q) => $q->where('status', '!=', MembershipStatus::Rejected)])
@@ -194,6 +195,13 @@ class ClubService
             ->when(
                 array_key_exists('is_existing', $filters) && $filters['is_existing'] !== null,
                 fn ($query) => $query->where('is_existing', filter_var($filters['is_existing'], FILTER_VALIDATE_BOOLEAN)),
+            )
+            // A Coordinator only ever sees its own zone's clubs, regardless
+            // of other filters — same "never trust the caller" rule the
+            // Club role's own scoping follows elsewhere in this service.
+            ->when(
+                $user->hasRole(Role::Coordinator->value),
+                fn ($query) => $query->whereIn('state', $user->coordinator?->zoneStates() ?? []),
             )
             ->latest('id')
             ->paginate($filters['per_page'] ?? 15);
@@ -360,6 +368,62 @@ class ClubService
                 'standing_reason' => $this->paymentService->standingReason($club),
             ],
             'revenue_by_month' => $revenueByMonth->values()->all(),
+        ];
+    }
+
+    /**
+     * A Coordinator's own report — the same shape as report() above, but
+     * aggregated across every club in its zone instead of one club, plus a
+     * small per-club directory so the coordinator can see which of its
+     * clubs stand where.
+     *
+     * @param  list<string>  $states
+     * @return array<string, mixed>
+     */
+    public function zoneReport(array $states): array
+    {
+        $clubs = Club::query()->whereIn('state', $states)->get();
+        $clubIds = $clubs->pluck('id');
+
+        $playersByCategory = Membership::query()
+            ->whereIn('club_id', $clubIds)
+            ->where('memberships.status', MembershipStatus::Approved)
+            ->join('players', 'players.id', '=', 'memberships.player_id')
+            ->selectRaw('players.category, count(*) as total')
+            ->groupBy('players.category')
+            ->pluck('total', 'category');
+
+        $months = collect(range(11, 0))->map(fn ($offset) => now()->subMonths($offset)->startOfMonth());
+
+        $revenueByMonth = $months->map(function ($month) use ($clubIds) {
+            $total = Payment::query()
+                ->whereIn('club_id', $clubIds)
+                ->where('status', PaymentStatus::Completed->value)
+                ->whereYear('completed_at', $month->year)
+                ->whereMonth('completed_at', $month->month)
+                ->sum('amount');
+
+            return ['period' => $month->format('Y-m'), 'amount' => (int) $total];
+        });
+
+        return [
+            'clubs_count' => $clubs->count(),
+            'players_by_category' => [
+                'active' => (int) ($playersByCategory['active'] ?? 0),
+                'veteran' => (int) ($playersByCategory['veteran'] ?? 0),
+            ],
+            'memberships' => [
+                'approved' => Membership::whereIn('club_id', $clubIds)->where('status', MembershipStatus::Approved)->count(),
+                'pending' => Membership::whereIn('club_id', $clubIds)->where('status', MembershipStatus::Pending)->count(),
+            ],
+            'revenue_by_month' => $revenueByMonth->values()->all(),
+            'clubs' => $clubs->map(fn (Club $club) => [
+                'id' => $club->id,
+                'name' => $club->name,
+                'state' => $club->state,
+                'status' => $club->status->value,
+                'in_good_standing' => $this->paymentService->isInGoodStanding($club),
+            ])->values()->all(),
         ];
     }
 

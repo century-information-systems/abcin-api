@@ -133,7 +133,7 @@ class PlayerService
      *
      * @param  array{search?: string|null, status?: string|null, category?: string|null, club_id?: int|null, per_page?: int|null}  $filters
      */
-    public function list(array $filters): LengthAwarePaginator
+    public function list(array $filters, User $user): LengthAwarePaginator
     {
         return Player::query()
             ->when($filters['search'] ?? null, function ($query, string $search) {
@@ -147,6 +147,15 @@ class PlayerService
                 'memberships',
                 fn ($q) => $q->where('club_id', $clubId)->where('status', '!=', MembershipStatus::Rejected),
             ))
+            // A Coordinator only ever sees players with a membership in its
+            // own zone — mirrors ClubService::list()'s Coordinator scoping.
+            ->when(
+                $user->hasRole(Role::Coordinator->value),
+                fn ($query) => $query->whereHas(
+                    'memberships.club',
+                    fn ($q) => $q->whereIn('state', $user->coordinator?->zoneStates() ?? []),
+                ),
+            )
             ->latest('id')
             ->paginate($filters['per_page'] ?? 15);
     }

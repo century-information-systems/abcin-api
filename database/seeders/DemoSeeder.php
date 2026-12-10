@@ -6,6 +6,7 @@ namespace Database\Seeders;
 
 use App\Enums\Role;
 use App\Models\Club;
+use App\Models\Coordinator;
 use App\Models\Leader;
 use App\Models\Membership;
 use App\Models\NewsArticle;
@@ -39,6 +40,19 @@ class DemoSeeder extends Seeder
                 $contentManager = $user;
             }
         }
+
+        // Coordinator — a real, zone-scoped login (post-M11), covering South
+        // West so it has Lagos Badminton Club (seeded below) to see.
+        $coordinatorUser = User::firstOrCreate(
+            ['email' => 'coordinator@abcin.test'],
+            ['name' => 'Demo Coordinator', 'phone' => '+2348000000001', 'password' => 'password1', 'status' => 'active'],
+        );
+        $coordinatorUser->syncRoles([Role::Coordinator->value]);
+        $coordinator = Coordinator::firstOrCreate(
+            ['email' => 'coordinator@abcin.test'],
+            ['name' => 'Demo Coordinator', 'role' => 'Zonal Coordinator', 'zone' => 'South West'],
+        );
+        $coordinator->forceFill(['user_id' => $coordinatorUser->id])->save();
 
         if (! NewsArticle::exists()) {
             $this->seedStories($contentManager);
