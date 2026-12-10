@@ -18,8 +18,12 @@ return new class extends Migration
         Schema::create('transfer_windows', function (Blueprint $table) {
             $table->id();
             $table->string('name');
-            $table->timestamp('opens_at');
-            $table->timestamp('closes_at');
+            // dateTime, not timestamp — MySQL's legacy implicit-default
+            // rule for a second TIMESTAMP NOT NULL column (without
+            // explicit_defaults_for_timestamp=ON) rejects a zero-date
+            // default under strict mode, so closes_at failed to create.
+            $table->dateTime('opens_at');
+            $table->dateTime('closes_at');
             $table->foreignId('created_by')->constrained('users');
             $table->timestamps();
         });
