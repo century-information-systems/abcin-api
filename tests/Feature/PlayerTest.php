@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Enums\PaymentStatus;
+use App\Enums\PaymentType;
 use App\Enums\Role;
 use App\Models\Club;
 use App\Models\Membership;
+use App\Models\Payment;
 use App\Models\Player;
 use App\Models\TransferWindow;
 use App\Models\User;
@@ -80,6 +83,31 @@ class PlayerTest extends TestCase
         $this->getJson("/api/v1/players/{$theirs->id}")->assertForbidden();
         $this->patchJson("/api/v1/players/{$theirs->id}", ['phone' => '+2348011112222'])->assertForbidden();
         $this->getJson('/api/v1/players')->assertForbidden();
+    }
+
+    public function test_a_players_own_memberships_report_whether_dues_are_paid_for_the_current_period(): void
+    {
+        $club = Club::factory()->create(['dues_amount_kobo' => 500000, 'dues_cadence' => 'yearly']);
+        $player = Player::factory()->create(['user_id' => User::factory()->create()->id]);
+        Membership::factory()->for($club)->for($player)->create(['status' => 'approved']);
+        Sanctum::actingAs($player->user);
+
+        $this->getJson("/api/v1/players/{$player->id}")
+            ->assertOk()
+            ->assertJsonPath('data.memberships.0.dues_paid_current_period', false);
+
+        Payment::factory()->create([
+            'payable_type' => Player::class,
+            'payable_id' => $player->id,
+            'club_id' => $club->id,
+            'type' => PaymentType::PlayerDues,
+            'status' => PaymentStatus::Completed,
+            'slot_key' => now()->format('Y'),
+        ]);
+
+        $this->getJson("/api/v1/players/{$player->id}")
+            ->assertOk()
+            ->assertJsonPath('data.memberships.0.dues_paid_current_period', true);
     }
 
     public function test_secretary_can_list_and_verify_players_but_not_suspend(): void

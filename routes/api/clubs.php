@@ -17,6 +17,7 @@ Route::middleware('auth:sanctum')->prefix('clubs')->group(function () {
     Route::post('{club}/suspend', [ClubController::class, 'suspend']);
     Route::post('{club}/register-existing', [ClubController::class, 'registerExisting']);
     Route::get('{club}/stats', [ClubController::class, 'stats']);
+    Route::get('{club}/report', [ClubController::class, 'report']);
 
     // Private documents, returned as base64 data URLs after a policy check.
     Route::get('{club}/media/{slot}/base64', [ClubController::class, 'mediaAsDataUrl'])

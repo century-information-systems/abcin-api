@@ -4,7 +4,13 @@ declare(strict_types=1);
 
 namespace App\Http\Resources;
 
+use App\Enums\PaymentStatus;
+use App\Enums\PaymentType;
+use App\Models\Club;
 use App\Models\Membership;
+use App\Models\Payment;
+use App\Models\Player;
+use App\Services\PaymentService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -33,6 +39,27 @@ class MemberResource extends JsonResource
             // belong to); absent on a club's own roster, which already knows
             // which club it's looking at.
             'club' => new ClubResource($this->whenLoaded('club')),
+            'dues_paid_current_period' => $this->duesPaidCurrentPeriod(),
         ];
+    }
+
+    /** Whether this member has already paid the club's dues for the current cadence period. */
+    private function duesPaidCurrentPeriod(): bool
+    {
+        $club = $this->whenLoaded('club') instanceof Club ? $this->club : null;
+
+        if (! $club || ($club->dues_amount_kobo ?: 0) <= 0) {
+            return false;
+        }
+
+        $slotKey = app(PaymentService::class)->currentDuesSlotKey($club);
+
+        return Payment::where('payable_type', (new Player)->getMorphClass())
+            ->where('payable_id', $this->player_id)
+            ->where('club_id', $this->club_id)
+            ->where('type', PaymentType::PlayerDues->value)
+            ->where('slot_key', $slotKey)
+            ->where('status', PaymentStatus::Completed->value)
+            ->exists();
     }
 }

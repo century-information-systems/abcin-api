@@ -224,12 +224,17 @@ class PaymentService
     /**
      * @return array{total_revenue: int, pending_payments: int, this_month: int}
      */
-    public function summary(): array
+    public function summary(?int $clubId = null): array
     {
         return [
-            'total_revenue' => (int) Payment::where('status', PaymentStatus::Completed->value)->sum('amount'),
-            'pending_payments' => Payment::where('status', PaymentStatus::Pending->value)->count(),
+            'total_revenue' => (int) Payment::where('status', PaymentStatus::Completed->value)
+                ->when($clubId, fn ($q, $v) => $q->where('club_id', $v))
+                ->sum('amount'),
+            'pending_payments' => Payment::where('status', PaymentStatus::Pending->value)
+                ->when($clubId, fn ($q, $v) => $q->where('club_id', $v))
+                ->count(),
             'this_month' => (int) Payment::where('status', PaymentStatus::Completed->value)
+                ->when($clubId, fn ($q, $v) => $q->where('club_id', $v))
                 ->whereMonth('created_at', now()->month)
                 ->whereYear('created_at', now()->year)
                 ->sum('amount'),
@@ -344,12 +349,18 @@ class PaymentService
         return match ($type) {
             PaymentType::ClubRegistration => 'once',
             PaymentType::ClubRenewal => now()->format('Y'),
-            PaymentType::PlayerDues => match ($club->dues_cadence) {
-                DuesCadence::Monthly => now()->format('Y-m'),
-                DuesCadence::Quarterly => now()->format('Y').'-Q'.now()->quarter,
-                DuesCadence::Yearly => now()->format('Y'),
-            },
+            PaymentType::PlayerDues => $this->currentDuesSlotKey($club),
             PaymentType::EventFee => throw new \InvalidArgumentException('Event fees are not available yet.'),
+        };
+    }
+
+    /** The dues period a player's payment right now would land in, per the club's own cadence. */
+    public function currentDuesSlotKey(Club $club): string
+    {
+        return match ($club->dues_cadence) {
+            DuesCadence::Monthly => now()->format('Y-m'),
+            DuesCadence::Quarterly => now()->format('Y').'-Q'.now()->quarter,
+            DuesCadence::Yearly => now()->format('Y'),
         };
     }
 

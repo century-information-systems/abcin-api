@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Enums\ClubStatus;
 use App\Enums\MembershipStatus;
 use App\Enums\MembershipType;
+use App\Enums\PaymentStatus;
 use App\Enums\Role;
 use App\Models\Club;
 use App\Models\Membership;
@@ -35,13 +36,53 @@ class PaymentTest extends TestCase
 
     // --- Access control -------------------------------------------------------
 
-    public function test_only_super_admin_and_financial_secretary_see_the_ledger(): void
+    public function test_only_super_admin_financial_secretary_and_club_see_the_ledger(): void
     {
-        Sanctum::actingAs(Club::factory()->create()->user);
+        $player = Player::factory()->create(['user_id' => $this->playerUser()->id]);
+        Sanctum::actingAs($player->user);
         $this->getJson('/api/v1/payments')->assertForbidden();
+
+        Sanctum::actingAs(Club::factory()->create()->user);
+        $this->getJson('/api/v1/payments')->assertOk();
 
         Sanctum::actingAs($this->userWithRole(Role::FinancialSecretary));
         $this->getJson('/api/v1/payments')->assertOk();
+    }
+
+    public function test_a_club_only_sees_its_own_payments_on_the_ledger_even_if_it_asks_for_another_clubs(): void
+    {
+        $club = Club::factory()->create();
+        $otherClub = Club::factory()->create();
+        Payment::factory()->registration()->create(['payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id]);
+        Payment::factory()->registration()->create(['payable_type' => Club::class, 'payable_id' => $otherClub->id, 'club_id' => $otherClub->id]);
+
+        Sanctum::actingAs($club->user);
+
+        $response = $this->getJson('/api/v1/payments?club_id='.$otherClub->id)->assertOk();
+        $rows = $response->json('data');
+
+        $this->assertCount(1, $rows);
+        $this->assertSame($club->id, $rows[0]['club']['id'] ?? $rows[0]['club_id'] ?? null);
+    }
+
+    public function test_a_clubs_summary_only_counts_its_own_payments(): void
+    {
+        $club = Club::factory()->create();
+        $otherClub = Club::factory()->create();
+        Payment::factory()->registration()->create([
+            'payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id,
+            'status' => PaymentStatus::Completed->value, 'amount' => 6000000,
+        ]);
+        Payment::factory()->registration()->create([
+            'payable_type' => Club::class, 'payable_id' => $otherClub->id, 'club_id' => $otherClub->id,
+            'status' => PaymentStatus::Completed->value, 'amount' => 6000000,
+        ]);
+
+        Sanctum::actingAs($club->user);
+
+        $this->getJson('/api/v1/payments/summary?club_id='.$otherClub->id)
+            ->assertOk()
+            ->assertJsonPath('data.total_revenue', 6000000);
     }
 
     public function test_a_payer_can_view_their_own_payment_but_not_someone_elses(): void

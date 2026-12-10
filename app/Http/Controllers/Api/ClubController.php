@@ -115,6 +115,14 @@ class ClubController extends Controller
         return $this->ok($this->clubService->stats($club));
     }
 
+    /** GET /clubs/{club}/report — a club's own report (roster, standing, revenue by month). */
+    public function report(Club $club): JsonResponse
+    {
+        Gate::authorize('view', $club);
+
+        return $this->ok($this->clubService->report($club));
+    }
+
     private function dataUrlResponse(?string $path): JsonResponse
     {
         $dataUrl = app(FileStorageService::class)->privateDataUrl($path);

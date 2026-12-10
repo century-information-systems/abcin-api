@@ -8,6 +8,7 @@ use App\Enums\ClubStatus;
 use App\Enums\MembershipStatus;
 use App\Enums\MembershipType;
 use App\Enums\OfficialRole;
+use App\Enums\PaymentStatus;
 use App\Enums\Role;
 use App\Models\Club;
 use App\Models\ClubOfficial;
@@ -315,6 +316,50 @@ class ClubService
             'active_events' => 0,
             'upcoming_tournaments' => 0,
             'pending_approvals' => $club->memberships()->where('status', MembershipStatus::Pending)->count(),
+        ];
+    }
+
+    /**
+     * A club's own report: its roster by category, its membership pipeline,
+     * its standing with ABCIN, and its own revenue (registration/renewal/
+     * dues paid to it) by month for the last year — everything meaningful
+     * at single-club scope, as opposed to the platform-wide admin report.
+     */
+    public function report(Club $club): array
+    {
+        $playersByCategory = $club->memberships()
+            ->where('memberships.status', MembershipStatus::Approved)
+            ->join('players', 'players.id', '=', 'memberships.player_id')
+            ->selectRaw('players.category, count(*) as total')
+            ->groupBy('players.category')
+            ->pluck('total', 'category');
+
+        $months = collect(range(11, 0))->map(fn ($offset) => now()->subMonths($offset)->startOfMonth());
+
+        $revenueByMonth = $months->map(function ($month) use ($club) {
+            $total = $club->payments()
+                ->where('status', PaymentStatus::Completed->value)
+                ->whereYear('completed_at', $month->year)
+                ->whereMonth('completed_at', $month->month)
+                ->sum('amount');
+
+            return ['period' => $month->format('Y-m'), 'amount' => (int) $total];
+        });
+
+        return [
+            'players_by_category' => [
+                'active' => (int) ($playersByCategory['active'] ?? 0),
+                'veteran' => (int) ($playersByCategory['veteran'] ?? 0),
+            ],
+            'memberships' => [
+                'approved' => $club->memberships()->where('status', MembershipStatus::Approved)->count(),
+                'pending' => $club->memberships()->where('status', MembershipStatus::Pending)->count(),
+            ],
+            'standing' => [
+                'in_good_standing' => $this->paymentService->isInGoodStanding($club),
+                'standing_reason' => $this->paymentService->standingReason($club),
+            ],
+            'revenue_by_month' => $revenueByMonth->values()->all(),
         ];
     }
 

@@ -384,6 +384,35 @@ class ClubTest extends TestCase
         $this->assertDatabaseCount('players', 1); // the player record itself is kept
     }
 
+    public function test_a_clubs_own_report_covers_roster_standing_and_its_own_revenue(): void
+    {
+        $club = Club::factory()->create();
+        $this->payRegistration($club);
+
+        $active = Player::factory()->create(['category' => 'active']);
+        $veteran = Player::factory()->create(['category' => 'veteran']);
+        Membership::factory()->for($active)->for($club)->create(['status' => 'approved']);
+        Membership::factory()->for($veteran)->for($club)->create(['status' => 'approved']);
+
+        Sanctum::actingAs($club->user);
+
+        $this->getJson("/api/v1/clubs/{$club->id}/report")->assertOk()
+            ->assertJsonPath('data.players_by_category.active', 1)
+            ->assertJsonPath('data.players_by_category.veteran', 1)
+            ->assertJsonPath('data.memberships.approved', 2)
+            ->assertJsonPath('data.standing.in_good_standing', true)
+            ->assertJsonCount(12, 'data.revenue_by_month');
+    }
+
+    public function test_a_club_cannot_see_another_clubs_report(): void
+    {
+        $club = Club::factory()->create();
+        $otherClub = Club::factory()->create();
+
+        Sanctum::actingAs($otherClub->user);
+        $this->getJson("/api/v1/clubs/{$club->id}/report")->assertForbidden();
+    }
+
     public function test_a_player_cannot_have_two_primary_clubs_or_join_the_same_club_twice(): void
     {
         $first = Club::factory()->create();

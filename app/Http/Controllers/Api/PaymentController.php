@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api;
 
 use App\Enums\PaymentType;
+use App\Enums\Role;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\InitializePaystackPaymentRequest;
 use App\Http\Requests\ListPaymentsRequest;
@@ -36,17 +37,46 @@ class PaymentController extends Controller
     {
         Gate::authorize('viewAny', Payment::class);
 
-        $payments = $this->paymentService->ledger($request->validated());
+        $filters = $request->validated();
+
+        if ($request->user()->hasRole(Role::Club->value)) {
+            try {
+                $filters['club_id'] = $this->ownClubId($request);
+            } catch (\InvalidArgumentException $e) {
+                return $this->error($e->getMessage(), 400);
+            }
+        }
+
+        $payments = $this->paymentService->ledger($filters);
 
         return $this->paginated($payments, PaymentResource::collection($payments->items()));
     }
 
     /** GET /payments/summary */
-    public function summary(): JsonResponse
+    public function summary(Request $request): JsonResponse
     {
         Gate::authorize('viewAny', Payment::class);
 
-        return $this->ok($this->paymentService->summary());
+        try {
+            $clubId = $request->user()->hasRole(Role::Club->value) ? $this->ownClubId($request) : null;
+        } catch (\InvalidArgumentException $e) {
+            return $this->error($e->getMessage(), 400);
+        }
+
+        return $this->ok($this->paymentService->summary($clubId));
+    }
+
+    /**
+     * A club user's own club id — never trusts any client-supplied club_id,
+     * so a club can't view another club's payments by passing a different
+     * one in the query string.
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function ownClubId(Request $request): int
+    {
+        return $request->user()->club->id
+            ?? throw new \InvalidArgumentException('No club is linked to this account.');
     }
 
     /** GET /payments/{payment} */
