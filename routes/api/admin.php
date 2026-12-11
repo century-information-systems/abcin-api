@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use App\Http\Controllers\Api\TransferWindowController;
 use App\Http\Controllers\Api\AdminDashboardController;
+use App\Http\Controllers\Api\TransferWindowController;
 use Illuminate\Support\Facades\Route;
 
 // Transfer windows — brought forward from M11 as part of the post-M7 batch.
