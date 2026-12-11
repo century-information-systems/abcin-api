@@ -461,6 +461,14 @@ class ClubService
                 'status' => 'pending',
             ]);
 
+            // The passport the club uploads with the membership. Only fills a
+            // blank: a player who added themselves somewhere else already owns
+            // their photo, and a second club shouldn't overwrite it.
+            if (isset($data['photo']) && ! $player->photo_path) {
+                $player->photo_path = $this->files->storePublic($data['photo'], 'players/'.$player->id);
+                $player->save();
+            }
+
             $type = MembershipType::from($data['type'] ?? MembershipType::Primary->value);
 
             $this->assertCanJoin($player, $club, $type, $this->transferWindows);
@@ -486,15 +494,29 @@ class ClubService
     public function updateMember(Membership $membership, array $data): Membership
     {
         return DB::transaction(function () use ($membership, $data) {
+            $player = $membership->player;
+            $oldPhoto = $player->photo_path;
+            $newPhoto = null;
+
             $playerFields = array_intersect_key($data, array_flip(['name', 'email', 'phone', 'gender', 'date_of_birth', 'category']));
             if ($playerFields !== []) {
-                $membership->player->update($playerFields);
+                $player->update($playerFields);
+            }
+
+            // A new passport replaces the old one, same as the club's logo.
+            if (isset($data['photo'])) {
+                $player->photo_path = $newPhoto = $this->files->storePublic($data['photo'], 'players/'.$player->id);
+                $player->save();
             }
 
             if (isset($data['type']) && $data['type'] !== $membership->type->value) {
                 $type = MembershipType::from($data['type']);
                 $this->assertTypeFree($membership->player, $type, $membership->id);
                 $membership->update(['type' => $type]);
+            }
+
+            if ($newPhoto !== null) {
+                $this->files->deletePublic($oldPhoto);
             }
 
             Log::info("Member updated: membership {$membership->id}");

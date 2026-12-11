@@ -100,6 +100,11 @@ class RegisterRequest extends FormRequest
             'gender' => ['nullable', Rule::in(['male', 'female'])],
             'date_of_birth' => ['nullable', 'date', 'before:today'],
             'category' => ['nullable', Rule::in(PlayerCategory::values())],
+            // Optional passport photo. A player registration that includes
+            // one is posted as multipart instead of JSON (see
+            // AuthEndpoint.register on the web side); clubs ignore it — the
+            // club's own image is the logo above.
+            'photo' => ['nullable', ...UploadRules::image()],
         ];
     }
 
@@ -117,6 +122,8 @@ class RegisterRequest extends FormRequest
             'cac_document.max' => 'The CAC certificate must not be larger than 5 MB.',
             'cac_document.mimes' => 'The CAC certificate must be a PDF, JPG or PNG file.',
             'logo.mimes' => 'The logo must be a JPG, PNG or WebP image.',
+            'photo.mimes' => 'The passport photo must be a JPG, PNG or WebP image.',
+            'photo.max' => 'The passport photo must not be larger than 2 MB.',
         ];
     }
 }
