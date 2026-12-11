@@ -50,6 +50,23 @@ class MatchResultTest extends TestCase
         $this->assertDatabaseCount('match_results', 2);
     }
 
+    public function test_content_manager_can_apply_tournament_ranking_points_manually(): void
+    {
+        $player = Player::factory()->create(['category' => PlayerCategory::Active]);
+        Sanctum::actingAs($this->userWithRole(Role::ContentManager));
+
+        $this->postJson('/api/v1/match-results', [
+            'player_id' => $player->id,
+            'opponent_name' => 'Tournament opponent',
+            'result' => 'win',
+            'points' => 50,
+            'tournament_name' => 'Lagos Open',
+            'played_on' => now()->toDateString(),
+        ])->assertCreated();
+
+        $this->assertDatabaseCount('match_results', 1);
+    }
+
     public function test_recording_against_a_free_text_opponent_creates_only_one_row(): void
     {
         $player = Player::factory()->create(['category' => PlayerCategory::Active]);

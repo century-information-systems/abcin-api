@@ -8,8 +8,9 @@ use App\Enums\Role;
 use App\Models\User;
 
 /**
- * Recording/correcting match results — Technical's own scope (see
- * Role::Technical's docblock), with Super Admin as the usual override.
+ * Recording/correcting ranking-point results — Technical and Content Manager,
+ * with Super Admin as the usual override. Tournament results never write here
+ * automatically; Content Manager may add those points manually.
  * The rankings computed from these results are public; this policy only
  * guards the write side.
  */
@@ -22,6 +23,6 @@ class MatchResultPolicy
 
     public function manage(User $user): bool
     {
-        return $user->hasAnyRole([Role::SuperAdmin->value, Role::Technical->value]);
+        return $user->hasAnyRole([Role::SuperAdmin->value, Role::Technical->value, Role::ContentManager->value]);
     }
 }
