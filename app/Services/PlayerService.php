@@ -57,7 +57,15 @@ class PlayerService
                 'date_of_birth' => $existing->date_of_birth ?? $data['date_of_birth'] ?? null,
                 'nin' => $existing->nin ?? $data['nin'] ?? null,
                 'category' => $existing->category ?? $data['category'] ?? null,
-            ])->save();
+            ]);
+
+            // Same "fill the blank, don't overwrite" rule as the fields above:
+            // a passport the club already captured stays put.
+            if (! $existing->photo_path && isset($data['photo'])) {
+                $existing->photo_path = $this->files->storePublic($data['photo'], "players/{$existing->id}");
+            }
+
+            $existing->save();
 
             Log::info("Player claimed by new account: player {$existing->id}, user {$user->id}");
 
@@ -75,6 +83,14 @@ class PlayerService
             'category' => $data['category'] ?? null,
             'status' => 'pending',
         ]);
+
+        // Optional passport photo, uploaded with the same multipart request
+        // that created the account. The folder needs the player's id, so this
+        // is a second write rather than part of the create() above.
+        if (isset($data['photo'])) {
+            $player->photo_path = $this->files->storePublic($data['photo'], "players/{$player->id}");
+            $player->save();
+        }
 
         Log::info("Player created: {$player->id} for user {$user->id}");
 

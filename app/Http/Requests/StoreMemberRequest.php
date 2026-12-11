@@ -6,6 +6,7 @@ namespace App\Http\Requests;
 
 use App\Enums\MembershipType;
 use App\Enums\PlayerCategory;
+use App\Http\Requests\Concerns\UploadRules;
 use App\Rules\NigerianPhone;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
@@ -42,6 +43,9 @@ class StoreMemberRequest extends FormRequest
             'date_of_birth' => ['nullable', 'date', 'before:today'],
             'category' => ['nullable', Rule::in(PlayerCategory::values())],
             'type' => ['nullable', Rule::in(MembershipType::values())], // defaults to primary
+            // Optional passport photo; sent as multipart with the rest of the
+            // form (see ClubEndpoint.addMember on the web side).
+            'photo' => ['nullable', ...UploadRules::image()],
         ];
     }
 }
