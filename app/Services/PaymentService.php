@@ -68,6 +68,10 @@ class PaymentService
                 throw new \InvalidArgumentException('This has already been paid.');
             }
 
+            // A pending checkout retains the amount quoted when it was created,
+            // even if an administrator changed the fee before the retry.
+            $chargeAmount = $existing?->amount ?? $amount;
+
             $reference = 'ABCIN-'.Str::upper(Str::random(10));
 
             if ($existing) {
@@ -97,7 +101,7 @@ class PaymentService
             $callbackUrlWithPaymentId = "{$callbackUrl}{$separator}payment_id={$payment->id}";
 
             try {
-                $data = $this->paystack->initializeTransaction($email, $amount, $reference, $callbackUrlWithPaymentId);
+                $data = $this->paystack->initializeTransaction($email, $chargeAmount, $reference, $callbackUrlWithPaymentId);
             } catch (\Throwable $e) {
                 if (! $existing) {
                     $payment->delete();
@@ -333,8 +337,8 @@ class PaymentService
     private function amountKobo(PaymentType $type, Club $club): int
     {
         return match ($type) {
-            PaymentType::ClubRegistration => (int) config('payments.club_registration_kobo'),
-            PaymentType::ClubRenewal => (int) config('payments.club_renewal_kobo'),
+            PaymentType::ClubRegistration => app(PlatformSettings::class)->amount('club_registration_fee'),
+            PaymentType::ClubRenewal => app(PlatformSettings::class)->amount('club_renewal_fee'),
             PaymentType::PlayerDues => (int) ($club->dues_amount_kobo ?: 0),
             PaymentType::EventFee => throw new \InvalidArgumentException('Event fees are not available yet.'),
         };

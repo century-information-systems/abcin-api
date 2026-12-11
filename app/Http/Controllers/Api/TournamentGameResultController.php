@@ -8,6 +8,10 @@ use App\Enums\Role;
 use App\Http\Controllers\Controller;
 use App\Models\EventEntry;
 use App\Models\GameResult;
+use App\Models\Membership;
+use App\Enums\MembershipStatus;
+use App\Enums\MembershipType;
+use App\Models\TournamentEvent;
 use App\Support\TournamentEventCatalog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,12 +23,22 @@ class TournamentGameResultController extends Controller
     {
         abort_unless($request->user()->hasRole(Role::SuperAdmin->value), 403);
 
-        $rows = GameResult::query()->latest('played_on')->limit(100)->get()->map(function (GameResult $result) {
+        $rows = GameResult::query()->latest('played_on')->get()->map(function (GameResult $result) {
             $row = $result->toArray();
+            $event = $result->tournament_event_id ? TournamentEvent::with('tournament')->find($result->tournament_event_id) : null;
+            $row['tournament_id'] = $event?->tournament_id;
+            $row['tournament_name'] = $event?->tournament?->name;
+            $row['event_name'] = $event?->name ?? $result->category;
+            $row['side_a_clubs'] = [];
+            $row['side_b_clubs'] = [];
             if ($result->bracket_match_id) {
                 foreach (['side_a', 'side_b'] as $side) {
-                    $row[$side] = EventEntry::with(['player', 'partner'])->whereIn('id', $result->$side)->get()
-                        ->map(fn (EventEntry $entry) => $entry->player->name.($entry->partner ? ' / '.$entry->partner->name : ''))->all();
+                    $entries = EventEntry::with(['player', 'partner'])->whereIn('id', $result->$side)->get();
+                    $row[$side] = $entries->map(fn (EventEntry $entry) => $entry->player->name.($entry->partner ? ' / '.$entry->partner->name : ''))->all();
+                    $row[$side.'_clubs'] = $entries->flatMap(fn (EventEntry $entry) => array_filter([$entry->player_id, $entry->partner_id]))
+                        ->unique()->map(fn (int $id) => Membership::with('club')->where('player_id', $id)
+                            ->where('type', MembershipType::Primary->value)->where('status', MembershipStatus::Approved->value)
+                            ->first()?->club?->name ?? '—')->values()->all();
                 }
             }
 

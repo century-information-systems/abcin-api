@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Enums\MembershipStatus;
 use App\Models\EventEntry;
 use App\Models\Player;
 use App\Models\Tournament;
@@ -218,6 +219,9 @@ class TournamentService
         if ($player->status !== 'active' || ! $player->verified_at || ! $player->date_of_birth) {
             throw new \DomainException('Every entrant needs an active, verified profile with a birth date.');
         }
+        if (! $player->memberships()->where('status', MembershipStatus::Approved->value)->exists()) {
+            throw new \DomainException('Every entrant must belong to an approved club before entering a tournament.');
+        }
         $age = $player->date_of_birth->diffInYears($tournament->start_date);
         if (($event->minimum_age !== null && $age < $event->minimum_age) || ($event->maximum_age_exclusive !== null && $age >= $event->maximum_age_exclusive)) {
             throw new \DomainException('A player does not meet this event’s age rule.');
@@ -229,6 +233,6 @@ class TournamentService
 
     private function audit(Tournament $tournament, ?int $actorId, string $action, ?array $before, ?array $after, ?string $reason = null): void
     {
-        DB::table('tournament_audit_logs')->insert(['tournament_id' => $tournament->id, 'actor_id' => $actorId, 'action' => $action, 'before' => $before ? json_encode($before) : null, 'after' => $after ? json_encode($after) : null, 'reason' => $reason, 'created_at' => now(), 'updated_at' => now()]);
+        app(AuditTrail::class)->tournament($tournament->id, $actorId, $action, $before, $after, $reason);
     }
 }

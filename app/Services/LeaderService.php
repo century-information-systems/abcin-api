@@ -104,7 +104,7 @@ class LeaderService
 
     public function publish(Leader $leader): Leader
     {
-        $leader->update(['is_published' => true]);
+        DB::transaction(fn () => $leader->update(['is_published' => true]));
 
         Log::info("Leader published: {$leader->id}");
 

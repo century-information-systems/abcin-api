@@ -11,6 +11,7 @@ use App\Models\Player;
 use App\Models\Tournament;
 use App\Models\TournamentEvent;
 use App\Models\TournamentPayment;
+use App\Services\AuditTrail;
 use App\Services\FileStorageService;
 use App\Services\TournamentService;
 use App\Support\TournamentEventCatalog;
@@ -86,8 +87,10 @@ class TournamentController extends Controller
         if (! $tournament->events()->exists()) {
             return $this->error('Add at least one event before publishing.', 422);
         }
-        $tournament->update(['status' => 'published']);
-        $this->auditAction($tournament, 'tournament.published', $request->user()->id);
+        DB::transaction(function () use ($tournament, $request) {
+            $tournament->update(['status' => 'published']);
+            $this->auditAction($tournament, 'tournament.published', $request->user()->id);
+        });
 
         return $this->ok($tournament->load('events')->toArray());
     }
@@ -101,8 +104,10 @@ class TournamentController extends Controller
         if ($tournament->registration_closed_at) {
             return $this->error('Registration is already closed.', 422);
         }
-        $tournament->update(['registration_closed_at' => now()]);
-        $this->auditAction($tournament, 'registration.closed', $request->user()->id);
+        DB::transaction(function () use ($tournament, $request) {
+            $tournament->update(['registration_closed_at' => now()]);
+            $this->auditAction($tournament, 'registration.closed', $request->user()->id);
+        });
 
         return $this->ok($tournament->load('events')->toArray());
     }
@@ -119,8 +124,10 @@ class TournamentController extends Controller
                 return $this->error('Publish and finish every event draw first.', 422);
             }
         }
-        $tournament->update(['status' => 'completed']);
-        $this->auditAction($tournament, 'tournament.completed', $request->user()->id);
+        DB::transaction(function () use ($tournament, $request) {
+            $tournament->update(['status' => 'completed']);
+            $this->auditAction($tournament, 'tournament.completed', $request->user()->id);
+        });
 
         return $this->ok($tournament->load('events')->toArray());
     }
@@ -267,10 +274,6 @@ class TournamentController extends Controller
 
     private function auditAction(Tournament $tournament, string $action, int $actorId): void
     {
-        DB::table('tournament_audit_logs')->insert([
-            'tournament_id' => $tournament->id, 'actor_id' => $actorId, 'action' => $action,
-            'before' => null, 'after' => json_encode($tournament->toArray()), 'reason' => null,
-            'created_at' => now(), 'updated_at' => now(),
-        ]);
+        app(AuditTrail::class)->tournament($tournament->id, $actorId, $action, null, $tournament->toArray());
     }
 }

@@ -67,7 +67,7 @@ class TournamentPaymentService
             }
             $verified = $this->paystack->verifyTransaction($payment->paystack_reference);
             if (($verified['status'] ?? null) === 'success' && ($verified['reference'] ?? null) === $payment->paystack_reference && (int) ($verified['amount'] ?? -1) === $payment->amount_kobo) {
-                $payment->update(['status' => 'completed']);
+                $payment->update(['status' => 'completed', 'completed_at' => now()]);
                 EventEntry::with('event.tournament')->whereHas('event', fn ($q) => $q->where('tournament_id', $payment->tournament_id))
                     ->where(fn ($q) => $q->where('player_id', $payment->player_id)->orWhere('partner_id', $payment->player_id))
                     ->where('status', 'payment_due')->get()->each(fn ($entry) => $this->tournaments->refreshPaymentState($entry));

@@ -6,12 +6,16 @@ namespace Tests\Feature;
 
 use App\Enums\Role;
 use App\Models\BracketMatch;
+use App\Models\Membership;
 use App\Models\Player;
 use App\Models\Tournament;
+use App\Models\TournamentEvent;
 use App\Models\User;
 use App\Services\Paystack\PaystackClient;
 use Database\Seeders\RoleSeeder;
+use Database\Seeders\TournamentSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -38,7 +42,10 @@ class TournamentTest extends TestCase
         $user = User::factory()->create();
         $user->assignRole(Role::Player->value);
 
-        return Player::factory()->create(['user_id' => $user->id, 'gender' => $gender, 'date_of_birth' => $birth, 'verified_at' => now(), 'status' => 'active']);
+        $player = Player::factory()->create(['user_id' => $user->id, 'gender' => $gender, 'date_of_birth' => $birth, 'verified_at' => now(), 'status' => 'active']);
+        Membership::factory()->for($player)->create();
+
+        return $player;
     }
 
     private function payload(): array
@@ -49,6 +56,36 @@ class TournamentTest extends TestCase
             'fee_model' => 'free', 'tournament_fee_kobo' => 0, 'max_events_per_player' => 2,
             'events' => [['code' => 'active_men_singles', 'format' => 'single_elim', 'capacity' => 2, 'fee_kobo' => 0]],
         ];
+    }
+
+    public function test_player_without_approved_club_cannot_enter(): void
+    {
+        Sanctum::actingAs($this->admin());
+        $id = $this->postJson('/api/v1/admin/tournaments', $this->payload())->assertCreated()->json('data.id');
+        $this->postJson("/api/v1/admin/tournaments/{$id}/publish")->assertOk();
+        $event = TournamentEvent::where('tournament_id', $id)->firstOrFail();
+        $player = $this->player();
+        $player->memberships()->delete();
+
+        Sanctum::actingAs($player->user);
+        $this->postJson("/api/v1/tournament-events/{$event->id}/enter")
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'Every entrant must belong to an approved club before entering a tournament.');
+    }
+
+    public function test_development_tournaments_have_events_and_banners_and_seed_idempotently(): void
+    {
+        Storage::fake('public');
+        $this->admin();
+        $this->seed(TournamentSeeder::class);
+        $this->seed(TournamentSeeder::class);
+
+        $this->assertSame(4, Tournament::count());
+        foreach (Tournament::with('events')->get() as $tournament) {
+            $this->assertCount(3, $tournament->events);
+            $this->assertNotNull($tournament->banner_path);
+            Storage::disk('public')->assertExists($tournament->banner_path);
+        }
     }
 
     public function test_admin_creates_draft_and_public_cannot_see_it_until_published(): void

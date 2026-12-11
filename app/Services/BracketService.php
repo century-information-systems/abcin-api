@@ -89,11 +89,7 @@ class BracketService
             ]);
             $this->advance($match);
             $this->resolveLosersByes($match->bracket);
-            DB::table('tournament_audit_logs')->insert([
-                'tournament_id' => $match->bracket->event->tournament_id, 'actor_id' => $actorId,
-                'action' => 'match.recorded', 'before' => null, 'after' => json_encode($match->fresh()->toArray()),
-                'reason' => null, 'created_at' => now(), 'updated_at' => now(),
-            ]);
+            app(AuditTrail::class)->tournament($match->bracket->event->tournament_id, $actorId, 'match.recorded', null, $match->fresh()->toArray());
 
             return $match->bracket->load('matches', 'event');
         });
@@ -140,11 +136,7 @@ class BracketService
                 }
             }
             $this->resolveLosersByes($match->bracket);
-            DB::table('tournament_audit_logs')->insert([
-                'tournament_id' => $match->bracket->event->tournament_id, 'actor_id' => $actorId,
-                'action' => 'match.corrected', 'before' => json_encode($before), 'after' => json_encode($match->fresh()->toArray()),
-                'reason' => $reason, 'created_at' => now(), 'updated_at' => now(),
-            ]);
+            app(AuditTrail::class)->tournament($match->bracket->event->tournament_id, $actorId, 'match.corrected', $before, $match->fresh()->toArray(), $reason);
 
             return $match->bracket->load('matches', 'event');
         });

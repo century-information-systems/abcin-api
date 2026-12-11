@@ -42,7 +42,11 @@ class UserService
     public function updateRole(User $user, Role $role): User
     {
         return DB::transaction(function () use ($user, $role) {
+            $oldRole = $user->getRoleNames()->first();
             $user->syncRoles([$role->value]);
+            if ($oldRole !== $role->value) {
+                app(AuditTrail::class)->record('user.role_changed', 'user', $user->id, $user->name.' role changed', ['old' => $oldRole, 'new' => $role->value]);
+            }
 
             Log::info("User {$user->id} role set to {$role->value}");
 
