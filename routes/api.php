@@ -30,7 +30,7 @@ Route::prefix('v1')->group(function () {
     require __DIR__.'/api/leaders.php'; // CR-13 — ABCIN leadership page
     require __DIR__.'/api/gallery.php'; // photo gallery (Content Manager uploads)
     require __DIR__.'/api/rankings.php'; // M9
-    // M10 — require __DIR__.'/api/tournaments.php';
+    require __DIR__.'/api/tournaments.php'; // M10
     require __DIR__.'/api/admin.php'; // transfer windows, brought forward from M11
     require __DIR__.'/api/users.php'; // User Management
     // M12 — require __DIR__.'/api/notifications.php';
