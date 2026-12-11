@@ -124,10 +124,10 @@ class NewsService
             throw new \InvalidArgumentException('This article is already published.');
         }
 
-        $article->update([
+        DB::transaction(fn () => $article->update([
             'status' => NewsStatus::Published,
             'published_at' => now(),
-        ]);
+        ]));
 
         Log::info("News article published: {$article->id}");
 

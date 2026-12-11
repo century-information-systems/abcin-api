@@ -14,6 +14,7 @@ use App\Models\Club;
 use App\Models\Payment;
 use App\Services\FileStorageService;
 use App\Services\PaymentService;
+use App\Services\PlatformSettings;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -31,6 +32,11 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class PaymentController extends Controller
 {
     public function __construct(private readonly PaymentService $paymentService) {}
+
+    public function fees(PlatformSettings $settings): JsonResponse
+    {
+        return $this->ok(['club_registration_kobo' => $settings->amount('club_registration_fee'), 'club_renewal_kobo' => $settings->amount('club_renewal_fee')]);
+    }
 
     /** GET /payments */
     public function index(ListPaymentsRequest $request): JsonResponse

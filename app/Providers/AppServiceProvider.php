@@ -4,7 +4,15 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Models\Club;
+use App\Models\Leader;
+use App\Models\Membership;
+use App\Models\NewsArticle;
+use App\Models\Payment;
+use App\Models\Player;
+use App\Models\TournamentPayment;
 use App\Models\User;
+use App\Observers\SensitiveActionObserver;
 use Dedoc\Scramble\Scramble;
 use Dedoc\Scramble\Support\Generator\OpenApi;
 use Dedoc\Scramble\Support\Generator\Operation;
@@ -30,6 +38,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        foreach ([Club::class, Player::class, Membership::class, Payment::class, TournamentPayment::class, NewsArticle::class, Leader::class] as $model) {
+            $model::observe(SensitiveActionObserver::class);
+        }
         // This is an API-only app — there's no `password.reset` web route
         // to build the notification link against, so point it at the
         // Angular app's reset-password page instead (M1 frontend tasks).

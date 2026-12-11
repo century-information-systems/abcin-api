@@ -8,9 +8,11 @@ use App\Http\Controllers\Controller;
 use App\Models\Bracket;
 use App\Models\BracketMatch;
 use App\Models\TournamentEvent;
+use App\Services\AuditTrail;
 use App\Services\BracketService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
@@ -48,7 +50,10 @@ class BracketController extends Controller
     public function publish(Bracket $bracket): JsonResponse
     {
         Gate::authorize('generateDraw', $bracket->event->tournament);
-        $bracket->update(['status' => 'published']);
+        DB::transaction(function () use ($bracket) {
+            $bracket->update(['status' => 'published']);
+            app(AuditTrail::class)->record('bracket.published', 'bracket', $bracket->id, $bracket->event->name.' draw published');
+        });
 
         return $this->ok($this->view($bracket->load('matches')));
     }

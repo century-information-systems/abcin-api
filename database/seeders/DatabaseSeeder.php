@@ -30,6 +30,7 @@ class DatabaseSeeder extends Seeder
         // yet, and the real roster brings 270+ of them.
         if (app()->environment(['local', 'staging'])) {
             $this->call(DemoSeeder::class);
+            $this->call(TournamentSeeder::class);
         }
 
         $this->call(AbcinRosterSeeder::class);

@@ -13,6 +13,7 @@ Route::post('payments/paystack/webhook', [PaymentController::class, 'webhook']);
 Route::middleware('auth:sanctum')->prefix('payments')->group(function () {
     Route::get('/', [PaymentController::class, 'index']);
     Route::get('summary', [PaymentController::class, 'summary']);
+    Route::get('fees', [PaymentController::class, 'fees']);
     Route::get('{payment}', [PaymentController::class, 'show']);
     Route::post('paystack/initialize', [PaymentController::class, 'initializePaystack']);
     Route::post('{payment}/verify', [PaymentController::class, 'verify']);
