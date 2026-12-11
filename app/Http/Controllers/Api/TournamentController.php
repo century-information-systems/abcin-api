@@ -229,7 +229,16 @@ class TournamentController extends Controller
     {
         Gate::authorize('reviewEntries', $tournament);
 
-        return $this->ok(EventEntry::with(['event', 'player', 'partner'])->whereHas('event', fn ($q) => $q->where('tournament_id', $tournament->id))->latest()->get()->toArray());
+        $entries = EventEntry::with(['event', 'player.memberships.club', 'partner.memberships.club'])
+            ->whereHas('event', fn ($q) => $q->where('tournament_id', $tournament->id))->latest()->get();
+
+        return $this->ok($entries->map(function (EventEntry $entry) {
+            $row = $entry->toArray();
+            $row['player_club'] = $entry->player?->primaryClub()?->name;
+            $row['partner_club'] = $entry->partner?->primaryClub()?->name;
+
+            return $row;
+        })->all());
     }
 
     public function review(Request $request, EventEntry $entry): JsonResponse
