@@ -8,6 +8,7 @@ use App\Enums\PaymentStatus;
 use App\Enums\PaymentType;
 use App\Enums\Role;
 use App\Models\Club;
+use App\Models\Coordinator;
 use App\Models\Membership;
 use App\Models\Payment;
 use App\Models\Player;
@@ -119,6 +120,25 @@ class PlayerTest extends TestCase
         $this->postJson("/api/v1/players/{$player->id}/verify")
             ->assertOk()->assertJsonPath('data.status', 'active');
         $this->postJson("/api/v1/players/{$player->id}/suspend")->assertForbidden();
+    }
+
+    public function test_a_coordinator_only_sees_players_with_a_membership_in_its_own_zone(): void
+    {
+        $inZone = Club::factory()->create(['state' => 'Lagos']); // South West
+        $outOfZone = Club::factory()->create(['state' => 'Kano']); // North West
+        $mine = Player::factory()->create(['name' => 'In Zone Player']);
+        Membership::factory()->for($mine)->for($inZone)->create();
+        $theirs = Player::factory()->create(['name' => 'Out Of Zone Player']);
+        Membership::factory()->for($theirs)->for($outOfZone)->create();
+
+        $coordinator = $this->userWithRole(Role::Coordinator);
+        Coordinator::factory()->create(['zone' => 'South West', 'user_id' => $coordinator->id]);
+        Sanctum::actingAs($coordinator);
+
+        $this->getJson('/api/v1/players')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'In Zone Player');
     }
 
     // --- Admin account management (Super Admin only) -----------------------

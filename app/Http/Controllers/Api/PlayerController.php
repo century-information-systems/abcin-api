@@ -32,12 +32,12 @@ class PlayerController extends Controller
         private readonly PlayerImportService $playerImport,
     ) {}
 
-    /** GET /players — Super Admin / Secretary listing (search, status, category, club, paginated). */
+    /** GET /players — Super Admin / Secretary / Coordinator listing (search, status, category, club, paginated). */
     public function index(ListPlayersRequest $request): JsonResponse
     {
         Gate::authorize('viewAny', Player::class);
 
-        $players = $this->playerService->list($request->validated());
+        $players = $this->playerService->list($request->validated(), $request->user());
 
         return $this->paginated($players, PlayerResource::collection($players->items()));
     }
@@ -87,16 +87,38 @@ class PlayerController extends Controller
     }
 
     /**
+     * POST /players/import/preview — dry run over the same file, reporting
+     * which PRIMARY CLUB / SECONDARY CLUB names already match an existing
+     * club and which would be new. Drives the combined-import confirmation
+     * dialog before anything is written.
+     */
+    public function previewImport(ImportPlayersRequest $request): JsonResponse
+    {
+        Gate::authorize('import', Player::class);
+
+        $preview = $this->playerImport->previewFromFile($request->file('file')->getRealPath());
+
+        return $this->ok($preview);
+    }
+
+    /**
      * POST /players/import — an admin bulk-uploading any club's roster,
-     * using the sheet's own PRIMARY CLUB / SECONDARY CLUB columns. An
-     * unmatched club name is created as a pending, unclaimed club rather
-     * than losing the row.
+     * using the sheet's own PRIMARY CLUB / SECONDARY CLUB columns.
+     * mode=combined (default) can create a new pending, unclaimed club for
+     * an unmatched name, except any name in exclude_clubs (from the
+     * preview-confirmation step); mode=player never creates a club — an
+     * unmatched name just skips that membership.
      */
     public function import(ImportPlayersRequest $request): JsonResponse
     {
         Gate::authorize('import', Player::class);
 
-        $report = $this->playerImport->importFromFile($request->file('file')->getRealPath());
+        $report = $this->playerImport->importFromFile(
+            $request->file('file')->getRealPath(),
+            onlyClub: null,
+            excludedClubNames: $request->validated('exclude_clubs') ?? [],
+            allowNewClubs: ($request->validated('mode') ?? 'combined') !== 'player',
+        );
 
         return $this->ok($report, 'Import complete.');
     }

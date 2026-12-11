@@ -40,7 +40,7 @@ class ApprovalController extends Controller
         if (($data['kind'] ?? 'membership') === 'player') {
             Gate::authorize('viewAny', Player::class);
 
-            $players = $this->approvalService->playerQueue($data);
+            $players = $this->approvalService->playerQueue($data, $request->user());
 
             return $this->paginated($players, PlayerResource::collection($players->items()));
         }

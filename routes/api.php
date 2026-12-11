@@ -31,5 +31,6 @@ Route::prefix('v1')->group(function () {
     require __DIR__.'/api/rankings.php'; // M9
     require __DIR__.'/api/tournaments.php'; // M10
     require __DIR__.'/api/admin.php'; // transfer windows, brought forward from M11
+    require __DIR__.'/api/users.php'; // User Management
     // M12 — require __DIR__.'/api/notifications.php';
 });

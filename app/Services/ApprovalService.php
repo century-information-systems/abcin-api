@@ -33,7 +33,9 @@ class ApprovalService
      * A club only ever sees its own queue — membership decisions moved to
      * MembershipPolicy::decide = the owning club (Super Admin keeps a
      * cross-club override), so the queue itself is scoped the same way,
-     * never trusting a club-supplied club_id filter over its own club.
+     * never trusting a club-supplied club_id filter over its own club. A
+     * Coordinator gets the same treatment, scoped to its zone's clubs
+     * rather than one club.
      *
      * @param  array{club_id?: int|null, per_page?: int|null}  $filters
      */
@@ -44,7 +46,12 @@ class ApprovalService
             ->when(
                 $user->hasRole(Role::Club->value),
                 fn ($query) => $query->where('club_id', $user->club?->id),
-                fn ($query) => $query->when($filters['club_id'] ?? null, fn ($q, int $clubId) => $q->where('club_id', $clubId)),
+                fn ($query) => $query
+                    ->when(
+                        $user->hasRole(Role::Coordinator->value),
+                        fn ($q) => $q->whereHas('club', fn ($c) => $c->whereIn('state', $user->coordinator?->zoneStates() ?? [])),
+                    )
+                    ->when($filters['club_id'] ?? null, fn ($q, int $clubId) => $q->where('club_id', $clubId)),
             )
             ->with(['player', 'club'])
             ->oldest('id') // oldest-waiting first — a queue is worked from the back
@@ -54,10 +61,17 @@ class ApprovalService
     /**
      * @param  array{per_page?: int|null}  $filters
      */
-    public function playerQueue(array $filters): LengthAwarePaginator
+    public function playerQueue(array $filters, User $user): LengthAwarePaginator
     {
         return Player::query()
             ->where('status', 'pending')
+            ->when(
+                $user->hasRole(Role::Coordinator->value),
+                fn ($query) => $query->whereHas(
+                    'memberships.club',
+                    fn ($c) => $c->whereIn('state', $user->coordinator?->zoneStates() ?? []),
+                ),
+            )
             ->oldest('id')
             ->paginate($filters['per_page'] ?? 15);
     }

@@ -24,11 +24,17 @@ class PlayerPolicy
             Role::Secretary->value,
             Role::FinancialSecretary->value,
             Role::Technical->value,
+            Role::Coordinator->value,
         ]);
     }
 
+    /** A Coordinator can only view a player with a membership in its own zone — the listing is scoped the same way in PlayerService::list(). */
     public function view(User $user, Player $player): bool
     {
+        if ($user->hasRole(Role::Coordinator->value)) {
+            return $this->isOwnedBy($user, $player) || $this->inCoordinatorZone($user, $player);
+        }
+
         return $this->isOwnedBy($user, $player) || $this->viewAny($user);
     }
 
@@ -46,7 +52,11 @@ class PlayerPolicy
      */
     public function verify(User $user, Player $player): bool
     {
-        return $user->hasAnyRole([Role::SuperAdmin->value, Role::Secretary->value, Role::Technical->value]);
+        if ($user->hasAnyRole([Role::SuperAdmin->value, Role::Secretary->value, Role::Technical->value])) {
+            return true;
+        }
+
+        return $user->hasRole(Role::Coordinator->value) && $this->inCoordinatorZone($user, $player);
     }
 
     public function changeStatus(User $user, Player $player): bool
@@ -73,5 +83,19 @@ class PlayerPolicy
     private function isOwnedBy(User $user, Player $player): bool
     {
         return $player->user_id !== null && $player->user_id === $user->id;
+    }
+
+    /** True if any of the player's clubs (via its memberships) fall in this coordinator's zone. */
+    private function inCoordinatorZone(User $user, Player $player): bool
+    {
+        $coordinator = $user->coordinator;
+
+        if (! $coordinator) {
+            return false;
+        }
+
+        return $player->memberships->loadMissing('club')->contains(
+            fn ($membership) => $coordinator->coversState($membership->club?->state),
+        );
     }
 }

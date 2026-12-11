@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Enums\Role;
 use App\Models\Club;
+use App\Models\Coordinator;
 use App\Models\Membership;
 use App\Models\Payment;
 use App\Models\Player;
@@ -331,6 +332,30 @@ class ClubTest extends TestCase
             ->assertJsonPath('data.0.name', 'Legacy Smashers');
         $this->getJson('/api/v1/clubs?is_existing=0')->assertJsonCount(3, 'data');
         $this->getJson('/api/v1/clubs')->assertJsonCount(4, 'data');
+    }
+
+    public function test_a_coordinator_only_sees_clubs_in_its_own_zone(): void
+    {
+        Club::factory()->create(['name' => 'Lagos Smashers', 'state' => 'Lagos']); // South West
+        Club::factory()->create(['name' => 'Kano Smashers', 'state' => 'Kano']); // North West
+        $coordinator = $this->userWithRole(Role::Coordinator);
+        Coordinator::factory()->create(['zone' => 'South West', 'user_id' => $coordinator->id]);
+        Sanctum::actingAs($coordinator);
+
+        $this->getJson('/api/v1/clubs')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'Lagos Smashers');
+    }
+
+    public function test_a_coordinator_cannot_view_a_club_outside_its_zone(): void
+    {
+        $outOfZone = Club::factory()->create(['state' => 'Kano']);
+        $coordinator = $this->userWithRole(Role::Coordinator);
+        Coordinator::factory()->create(['zone' => 'South West', 'user_id' => $coordinator->id]);
+        Sanctum::actingAs($coordinator);
+
+        $this->getJson("/api/v1/clubs/{$outOfZone->id}")->assertForbidden();
     }
 
     // --- Status changes ---------------------------------------------------

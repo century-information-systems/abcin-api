@@ -13,10 +13,10 @@ use App\Models\Club;
 use App\Models\Membership;
 use App\Models\Player;
 use App\Models\User;
+use App\Support\ClubNameNormalizer;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
 /**
@@ -28,10 +28,15 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
  * These are existing, known club members, not people applying to join — so
  * memberships are created `approved` directly (no club/ABCIN decision
  * needed) and the transfer-window gate doesn't apply (this is recording
- * history, not a live transfer). An unmatched club name becomes a new
- * pending, unclaimed club (no user_id) rather than losing the row. NIN is
- * left empty — these players sit unverified until they supply one
- * themselves, per the self-registration-only NIN rule.
+ * history, not a live transfer). NIN is left empty — these players sit
+ * unverified until they supply one themselves, per the self-registration-
+ * only NIN rule.
+ *
+ * Whether an unmatched club name on a row becomes a new pending, unclaimed
+ * club depends on the caller: $allowNewClubs=false (a strict "player list"
+ * upload) skips the membership instead of creating anything; $excludedClubNames
+ * (from the admin's combined-import confirmation step, see previewRows())
+ * blocks specific names from being created even when $allowNewClubs is true.
  */
 class PlayerImportService
 {
@@ -41,28 +46,90 @@ class PlayerImportService
     /**
      * @return array{created: int, matched: int, memberships: int, skipped: list<array{row: int, reason: string}>}
      */
-    public function importFromFile(string $path, ?Club $onlyClub = null): array
-    {
+    public function importFromFile(
+        string $path,
+        ?Club $onlyClub = null,
+        array $excludedClubNames = [],
+        bool $allowNewClubs = true,
+    ): array {
         $rows = $this->readRows($path);
 
-        return $this->importRows($rows, $onlyClub);
+        return $this->importRows($rows, $onlyClub, $excludedClubNames, $allowNewClubs);
+    }
+
+    /**
+     * Dry run: resolves every row's club names against what already exists
+     * and reports which are new, without writing anything. Drives the
+     * combined-import "keep these new clubs?" confirmation dialog.
+     *
+     * @return array{matched_clubs: list<string>, new_clubs: list<string>}
+     */
+    public function previewFromFile(string $path): array
+    {
+        return $this->previewRows($this->readRows($path));
+    }
+
+    /**
+     * @param  list<array{name: string, primary_club: string, secondary_club: string, phone: string, category: string}>  $rows
+     * @return array{matched_clubs: list<string>, new_clubs: list<string>}
+     */
+    public function previewRows(array $rows): array
+    {
+        $this->loadClubCache();
+
+        $matched = [];
+        $new = [];
+
+        foreach ($rows as $row) {
+            foreach (['primary_club', 'secondary_club'] as $field) {
+                $raw = trim((string) ($row[$field] ?? ''));
+
+                if ($raw === '') {
+                    continue;
+                }
+
+                $key = ClubNameNormalizer::normalize($raw);
+
+                if (isset($this->clubCache[$key])) {
+                    $matched[$key] ??= $raw;
+                } else {
+                    $new[$key] ??= $raw;
+                }
+            }
+        }
+
+        return [
+            'matched_clubs' => array_values($matched),
+            'new_clubs' => array_values($new),
+        ];
     }
 
     /**
      * @param  list<array{name: string, primary_club: string, secondary_club: string, phone: string, category: string}>  $rows
      * @return array{created: int, matched: int, memberships: int, skipped: list<array{row: int, reason: string}>}
      */
-    public function importRows(array $rows, ?Club $onlyClub = null): array
-    {
+    public function importRows(
+        array $rows,
+        ?Club $onlyClub = null,
+        array $excludedClubNames = [],
+        bool $allowNewClubs = true,
+    ): array {
         $this->clubCache = [];
         $created = 0;
         $matched = 0;
         $membershipsMade = 0;
         $skipped = [];
 
+        $excludedNormalized = array_flip(array_map(
+            fn (string $name) => ClubNameNormalizer::normalize($name),
+            $excludedClubNames,
+        ));
+
         foreach ($rows as $index => $row) {
             try {
-                DB::transaction(function () use ($row, $onlyClub, &$created, &$matched, &$membershipsMade) {
+                $skippedClubs = [];
+
+                DB::transaction(function () use ($row, $onlyClub, $allowNewClubs, $excludedNormalized, &$created, &$matched, &$membershipsMade, &$skippedClubs) {
                     $name = trim((string) ($row['name'] ?? ''));
 
                     if ($name === '') {
@@ -101,15 +168,29 @@ class PlayerImportService
                     $secondaryName = trim((string) ($row['secondary_club'] ?? ''));
 
                     if ($primaryName !== '') {
-                        $club = $this->resolveClub($primaryName);
-                        $membershipsMade += $this->attachMembership($player, $club, MembershipType::Primary) ? 1 : 0;
+                        $club = $this->resolveClub($primaryName, $excludedNormalized, $allowNewClubs);
+
+                        if ($club) {
+                            $membershipsMade += $this->attachMembership($player, $club, MembershipType::Primary) ? 1 : 0;
+                        } else {
+                            $skippedClubs[] = $primaryName;
+                        }
                     }
 
                     if ($secondaryName !== '' && strcasecmp($secondaryName, $primaryName) !== 0) {
-                        $club = $this->resolveClub($secondaryName);
-                        $membershipsMade += $this->attachMembership($player, $club, MembershipType::Secondary) ? 1 : 0;
+                        $club = $this->resolveClub($secondaryName, $excludedNormalized, $allowNewClubs);
+
+                        if ($club) {
+                            $membershipsMade += $this->attachMembership($player, $club, MembershipType::Secondary) ? 1 : 0;
+                        } else {
+                            $skippedClubs[] = $secondaryName;
+                        }
                     }
                 });
+
+                foreach ($skippedClubs as $clubName) {
+                    $skipped[] = ['row' => $index + 1, 'reason' => "Club not imported, so membership skipped: {$clubName}"];
+                }
             } catch (\Throwable $e) {
                 $skipped[] = ['row' => $index + 1, 'reason' => $e->getMessage()];
             }
@@ -203,23 +284,25 @@ class PlayerImportService
         $player->forceFill(['user_id' => $user->id])->save();
     }
 
-    /** Matches an existing club by a normalized name, or creates a pending unclaimed one. */
-    private function resolveClub(string $rawName): Club
+    /**
+     * Matches an existing club by a normalized name. If there's no match,
+     * creates a pending unclaimed one — unless $allowNewClubs is false (a
+     * strict "player list" upload) or this exact name was excluded by the
+     * admin after reviewing the combined-import preview, in which case it
+     * returns null and the caller skips that membership instead.
+     */
+    private function resolveClub(string $rawName, array $excludedNormalized, bool $allowNewClubs): ?Club
     {
-        $key = $this->normalizeClubName($rawName);
+        $key = ClubNameNormalizer::normalize($rawName);
+
+        $this->loadClubCache();
 
         if (isset($this->clubCache[$key])) {
             return $this->clubCache[$key];
         }
 
-        if (empty($this->clubCache)) {
-            foreach (Club::all() as $club) {
-                $this->clubCache[$this->normalizeClubName($club->name)] = $club;
-            }
-        }
-
-        if (isset($this->clubCache[$key])) {
-            return $this->clubCache[$key];
+        if (! $allowNewClubs || isset($excludedNormalized[$key])) {
+            return null;
         }
 
         $club = Club::create([
@@ -238,18 +321,15 @@ class PlayerImportService
         return $club;
     }
 
-    /**
-     * Upper-case, strip punctuation, collapse whitespace, then expand the
-     * common "BC" abbreviation so "GOMBE BC" and "GOMBE BADMINTON CLUB"
-     * land on the same key.
-     */
-    private function normalizeClubName(string $name): string
+    private function loadClubCache(): void
     {
-        $upper = Str::upper(trim($name));
-        $stripped = preg_replace('/[^A-Z0-9\s]/', '', $upper) ?? $upper;
-        $collapsed = trim(preg_replace('/\s+/', ' ', $stripped) ?? $stripped);
+        if (! empty($this->clubCache)) {
+            return;
+        }
 
-        return (string) preg_replace('/\bBC\b/', 'BADMINTON CLUB', $collapsed);
+        foreach (Club::all() as $club) {
+            $this->clubCache[ClubNameNormalizer::normalize($club->name)] = $club;
+        }
     }
 
     private function normalizePhone(string $phone): ?string

@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Http\Requests;
 
+use App\Enums\Zone;
 use App\Rules\NigerianPhone;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class UpdateCoordinatorRequest extends FormRequest
 {
@@ -30,7 +32,7 @@ class UpdateCoordinatorRequest extends FormRequest
         return [
             'name' => ['sometimes', 'string', 'max:255'],
             'role' => ['sometimes', 'string', 'max:255'],
-            'zone' => ['sometimes', 'string', 'max:255'],
+            'zone' => ['sometimes', Rule::in(Zone::values())],
             'state' => ['nullable', 'string', 'max:100'],
             'email' => ['sometimes', 'email', 'max:255'],
             'phone' => ['nullable', 'string', new NigerianPhone],

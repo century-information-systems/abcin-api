@@ -41,6 +41,7 @@ class UpdateClubOfficialRequest extends FormRequest
             'sort_order' => ['sometimes', 'integer', 'min:0'],
             'show_publicly' => ['sometimes', 'boolean'],
             'photo' => ['sometimes', ...UploadRules::image()],
+            'id_document' => ['sometimes', ...UploadRules::document()],
         ];
     }
 }

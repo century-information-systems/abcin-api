@@ -39,6 +39,7 @@ class StoreClubOfficialRequest extends FormRequest
             'sort_order' => ['nullable', 'integer', 'min:0'],
             'show_publicly' => ['nullable', 'boolean'],
             'photo' => ['nullable', ...UploadRules::image()],
+            'id_document' => ['nullable', ...UploadRules::document()],
         ];
     }
 }

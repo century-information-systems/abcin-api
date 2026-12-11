@@ -88,6 +88,34 @@ class ClubOfficialTest extends TestCase
         Storage::disk('public')->assertExists(ClubOfficial::find($id)->photo_path);
     }
 
+    public function test_an_exco_id_document_is_stored_privately_and_replaced_cleanly(): void
+    {
+        $club = Club::factory()->create();
+        $this->payRegistration($club);
+        Sanctum::actingAs($club->user);
+
+        $create = $this->postJson("/api/v1/clubs/{$club->id}/officials", [
+            'name' => 'Ngozi Eze', 'role' => 'secretary',
+            'id_document' => UploadedFile::fake()->create('id-a.pdf', 10, 'application/pdf'),
+        ])->assertCreated();
+
+        $id = $create->json('data.id');
+        $this->assertTrue($create->json('data.has_id_document'));
+        $oldPath = ClubOfficial::find($id)->id_document_path;
+        Storage::disk('local')->assertExists($oldPath);
+
+        $this->post("/api/v1/clubs/{$club->id}/officials/{$id}", [
+            '_method' => 'PATCH', 'id_document' => UploadedFile::fake()->create('id-b.pdf', 10, 'application/pdf'),
+        ], ['Accept' => 'application/json'])->assertOk();
+
+        Storage::disk('local')->assertMissing($oldPath);
+        Storage::disk('local')->assertExists(ClubOfficial::find($id)->id_document_path);
+
+        $this->getJson("/api/v1/clubs/{$club->id}/officials/{$id}/media/id-document/base64")
+            ->assertOk()
+            ->assertJson(fn ($json) => $json->where('success', true)->where('data', fn ($d) => str_starts_with($d, 'data:application/pdf;base64,'))->etc());
+    }
+
     private function payRegistration(Club $club): void
     {
         Payment::factory()->registration()->create([

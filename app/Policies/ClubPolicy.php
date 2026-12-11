@@ -28,11 +28,21 @@ class ClubPolicy
             Role::Secretary->value,
             Role::Player->value,
             Role::FinancialSecretary->value,
+            Role::Coordinator->value,
         ]);
     }
 
+    /**
+     * A Coordinator's "viewAny" only grants the listing — the listing
+     * itself is scoped to the coordinator's own zone in ClubService::list(),
+     * so this stays a single-club ability for one outside its zone.
+     */
     public function view(User $user, Club $club): bool
     {
+        if ($user->hasRole(Role::Coordinator->value)) {
+            return $user->coordinator?->coversState($club->state) ?? false;
+        }
+
         return $club->isOwnedBy($user) || $this->viewAny($user);
     }
 
@@ -77,6 +87,12 @@ class ClubPolicy
      * creating other clubs' accounts).
      */
     public function registerOnBehalf(User $user): bool
+    {
+        return $user->hasAnyRole([Role::SuperAdmin->value, Role::Secretary->value]);
+    }
+
+    /** Bulk club-list upload — same roles as PlayerPolicy::import. */
+    public function import(User $user): bool
     {
         return $user->hasAnyRole([Role::SuperAdmin->value, Role::Secretary->value]);
     }

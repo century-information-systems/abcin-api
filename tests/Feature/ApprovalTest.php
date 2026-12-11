@@ -8,6 +8,7 @@ use App\Enums\MembershipStatus;
 use App\Enums\MembershipType;
 use App\Enums\Role;
 use App\Models\Club;
+use App\Models\Coordinator;
 use App\Models\Membership;
 use App\Models\Payment;
 use App\Models\Player;
@@ -174,6 +175,74 @@ class ApprovalTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.status', 'active')
             ->assertJsonPath('data.player_code', fn ($code) => $code !== null);
+    }
+
+    // --- Coordinator zone scoping ---------------------------------------------
+
+    public function test_a_coordinator_only_sees_pending_memberships_for_clubs_in_its_own_zone(): void
+    {
+        $inZone = Club::factory()->create(['state' => 'Lagos']); // South West
+        $outOfZone = Club::factory()->create(['state' => 'Kano']); // North West
+        $mine = Membership::factory()->pending()->for($inZone)->create();
+        Membership::factory()->pending()->for($outOfZone)->create();
+
+        Sanctum::actingAs($this->coordinatorFor('South West'));
+
+        $response = $this->getJson('/api/v1/approvals')->assertOk();
+        $response->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $mine->id);
+    }
+
+    public function test_a_coordinator_cannot_decide_a_membership_outside_its_zone(): void
+    {
+        $inZone = Club::factory()->create(['state' => 'Lagos']);
+        $outOfZone = Club::factory()->create(['state' => 'Kano']);
+        $this->payRegistration($inZone);
+        $this->payRegistration($outOfZone);
+        $mine = Membership::factory()->pending()->for($inZone)->create();
+        $theirs = Membership::factory()->pending()->for($outOfZone)->create();
+
+        Sanctum::actingAs($this->coordinatorFor('South West'));
+
+        $this->postJson("/api/v1/approvals/memberships/{$theirs->id}/approve")->assertForbidden();
+        $this->postJson("/api/v1/approvals/memberships/{$mine->id}/approve")->assertOk();
+    }
+
+    public function test_a_coordinator_only_sees_pending_players_with_a_membership_in_its_own_zone(): void
+    {
+        $inZone = Club::factory()->create(['state' => 'Rivers']); // South South
+        $outOfZone = Club::factory()->create(['state' => 'Enugu']); // South East
+        $mine = Player::factory()->create(['status' => 'pending']);
+        Membership::factory()->for($mine)->for($inZone)->create(['status' => MembershipStatus::Pending]);
+        $theirs = Player::factory()->create(['status' => 'pending']);
+        Membership::factory()->for($theirs)->for($outOfZone)->create(['status' => MembershipStatus::Pending]);
+
+        Sanctum::actingAs($this->coordinatorFor('South South'));
+
+        $response = $this->getJson('/api/v1/approvals?kind=player')->assertOk();
+        $response->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $mine->id);
+    }
+
+    public function test_a_coordinator_cannot_verify_a_player_outside_its_zone(): void
+    {
+        $inZone = Club::factory()->create(['state' => 'Rivers']);
+        $outOfZone = Club::factory()->create(['state' => 'Enugu']);
+        $mine = Player::factory()->create(['status' => 'pending', 'nin' => '12345678901']);
+        Membership::factory()->for($mine)->for($inZone)->create(['status' => MembershipStatus::Approved]);
+        $theirs = Player::factory()->create(['status' => 'pending', 'nin' => '12345678902']);
+        Membership::factory()->for($theirs)->for($outOfZone)->create(['status' => MembershipStatus::Approved]);
+
+        Sanctum::actingAs($this->coordinatorFor('South South'));
+
+        $this->postJson("/api/v1/approvals/players/{$theirs->id}/verify")->assertForbidden();
+        $this->postJson("/api/v1/approvals/players/{$mine->id}/verify")->assertOk();
+    }
+
+    private function coordinatorFor(string $zone): User
+    {
+        $user = $this->userWithRole(Role::Coordinator);
+        Coordinator::factory()->create(['zone' => $zone, 'user_id' => $user->id]);
+
+        return $user;
     }
 
     private function userWithRole(Role $role): User
