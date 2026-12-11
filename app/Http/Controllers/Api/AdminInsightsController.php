@@ -81,18 +81,32 @@ class AdminInsightsController extends Controller
     public function reports(Request $request, AdminReportService $reports): JsonResponse
     {
         $this->authorizeAdmin($request);
-        $validated = $request->validate(['months' => ['sometimes', 'integer', Rule::in([3, 6, 12])]]);
-        $months = (int) ($validated['months'] ?? 6);
-
-        return $this->ok($reports->summary($months));
+        return $this->ok($reports->summary($this->reportPeriod($request)));
     }
 
     public function export(Request $request, string $kind, AdminReportService $reports, AdminReportExport $export): StreamedResponse
     {
         $this->authorizeAdmin($request);
         abort_unless(in_array($kind, AdminReportExport::KINDS, true), 404);
-        $validated = $request->validate(['months' => ['sometimes', 'integer', Rule::in([3, 6, 12])]]);
+        return $export->download($kind, $this->reportPeriod($request), $reports);
+    }
 
-        return $export->download($kind, (int) ($validated['months'] ?? 6), $reports);
+    private function reportPeriod(Request $request): array
+    {
+        $data = $request->validate([
+            'months' => ['sometimes', 'integer', Rule::in([3, 6, 12])],
+            'scope' => ['sometimes', Rule::in(['all'])],
+            'from' => ['required_with:to', 'date_format:Y-m-d'],
+            'to' => ['required_with:from', 'date_format:Y-m-d', 'after_or_equal:from'],
+        ]);
+
+        if (isset($data['from']) xor isset($data['to'])) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['from' => 'Select both start and end dates.']);
+        }
+        if ((int) isset($data['months']) + (int) isset($data['scope']) + (int) isset($data['from']) > 1) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['period' => 'Select only one reporting period.']);
+        }
+
+        return $data ?: ['months' => 6];
     }
 }

@@ -14,24 +14,48 @@ use Carbon\CarbonImmutable;
 
 class AdminReportService
 {
-    public function window(int $months): array
+    public function window(array $period): array
     {
+        if (($period['scope'] ?? null) === 'all') {
+            $earliest = collect([
+                Club::min('created_at'), Player::min('created_at'), EventEntry::min('created_at'),
+                Payment::where('status', 'completed')->min('completed_at'),
+                TournamentPayment::where('status', 'completed')->min('completed_at'),
+            ])->filter()->min();
+            $start = $earliest ? CarbonImmutable::parse($earliest, 'UTC')->setTimezone('Africa/Lagos')->startOfDay() : CarbonImmutable::now('Africa/Lagos')->startOfMonth();
+            $end = CarbonImmutable::now('Africa/Lagos')->addDay()->startOfDay();
+
+            return [$start->utc(), $end->utc(), 'All time'];
+        }
+        if (isset($period['from'], $period['to'])) {
+            $start = CarbonImmutable::parse($period['from'], 'Africa/Lagos')->startOfDay();
+            $end = CarbonImmutable::parse($period['to'], 'Africa/Lagos')->addDay()->startOfDay();
+
+            return [$start->utc(), $end->utc(), $start->format('d M Y').' – '.$end->subDay()->format('d M Y')];
+        }
+        $months = (int) ($period['months'] ?? 6);
         $end = CarbonImmutable::now('Africa/Lagos')->startOfMonth()->addMonth();
         $start = $end->subMonths($months);
 
-        return [$start->utc(), $end->utc()];
+        return [$start->utc(), $end->utc(), "Last {$months} months"];
     }
 
-    public function summary(int $months): array
+    public function summary(array $period): array
     {
-        [$from, $to] = $this->window($months);
-        $monthStarts = collect(range($months - 1, 0))->map(fn ($offset) => CarbonImmutable::now('Africa/Lagos')->startOfMonth()->subMonths($offset));
+        [$from, $to, $label] = $this->window($period);
+        $monthStarts = collect();
+        $cursor = $from->setTimezone('Africa/Lagos')->startOfMonth();
+        $lastMonth = $to->subMicrosecond()->setTimezone('Africa/Lagos')->startOfMonth();
+        while ($cursor <= $lastMonth) {
+            $monthStarts->push($cursor);
+            $cursor = $cursor->addMonth();
+        }
         $totals = ['club_registration' => 0, 'club_renewal' => 0, 'player_dues' => 0, 'tournament_fee' => 0];
         $collections = [];
         $registrations = [];
         foreach ($monthStarts as $month) {
-            $start = $month->utc();
-            $end = $month->addMonth()->utc();
+            $start = $month->utc()->max($from);
+            $end = $month->addMonth()->utc()->min($to);
             $byType = Payment::where('status', 'completed')->whereNotNull('completed_at')->where('completed_at', '>=', $start)->where('completed_at', '<', $end)
                 ->selectRaw('type, SUM(amount) as amount')->groupBy('type')->pluck('amount', 'type');
             $tournament = (int) TournamentPayment::where('status', 'completed')->whereNotNull('completed_at')->where('completed_at', '>=', $start)->where('completed_at', '<', $end)->sum('amount_kobo');
@@ -70,15 +94,16 @@ class AdminReportService
         ];
 
         return [
-            'generated_at' => now()->toIso8601String(), 'months' => $months,
+            'generated_at' => now()->toIso8601String(), 'months' => $period['months'] ?? null,
+            'period_label' => $label,
             'period_start' => $from->toIso8601String(), 'period_end_exclusive' => $to->toIso8601String(),
             'tiles' => [
                 $tile('active_clubs', 'Active clubs', (int) ($clubs['active'] ?? 0), 'Current · all time'),
                 $tile('pending_clubs', 'Clubs awaiting approval', (int) ($clubs['pending'] ?? 0), 'Current', 'warning'),
                 $tile('verified_players', 'Verified players', Player::where('status', 'active')->whereNotNull('verified_at')->count(), 'Current · all time'),
                 $tile('pending_players', 'Players awaiting verification', Player::where('status', 'pending')->count(), 'Current', 'warning'),
-                $tile('new_players', 'New players', Player::where('created_at', '>=', $from)->where('created_at', '<', $to)->count(), "Last {$months} months"),
-                $tile('gross_collections', 'Gross collections', $gross, "Last {$months} months", 'positive'),
+                $tile('new_players', 'New players', Player::where('created_at', '>=', $from)->where('created_at', '<', $to)->count(), $label),
+                $tile('gross_collections', 'Gross collections', $gross, $label, 'positive'),
                 $tile('overdue_renewals', 'Overdue club renewals', $overdue, 'Current', 'warning'),
                 $tile('entries_review', 'Entries awaiting review', (int) ($entries['pending_review'] ?? 0), 'Current', 'warning'),
             ],

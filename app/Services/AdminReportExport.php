@@ -14,12 +14,13 @@ class AdminReportExport
 {
     public const KINDS = ['clubs', 'players', 'payments', 'tournament-entries', 'summary'];
 
-    public function download(string $kind, int $months, AdminReportService $reports): StreamedResponse
+    public function download(string $kind, array $period, AdminReportService $reports): StreamedResponse
     {
-        [$from, $to] = $reports->window($months);
-        $filename = "abcin-{$kind}-{$months}m-".now('Africa/Lagos')->format('Ymd').'.csv';
+        [$from, $to] = $reports->window($period);
+        $suffix = isset($period['months']) ? $period['months'].'m' : (isset($period['scope']) ? 'all' : $period['from'].'-to-'.$period['to']);
+        $filename = "abcin-{$kind}-{$suffix}-".now('Africa/Lagos')->format('Ymd').'.csv';
 
-        return response()->streamDownload(function () use ($kind, $months, $from, $to, $reports) {
+        return response()->streamDownload(function () use ($kind, $period, $from, $to, $reports) {
             $out = fopen('php://output', 'w');
             fputcsv($out, ['ABCIN report', $kind]);
             fputcsv($out, ['Period start (Africa/Lagos)', $from->setTimezone('Africa/Lagos')->toDateString()]);
@@ -28,7 +29,7 @@ class AdminReportExport
             fputcsv($out, []);
 
             if ($kind === 'summary') {
-                $data = $reports->summary($months);
+                $data = $reports->summary($period);
                 fputcsv($out, ['Measure', 'Value', 'Scope']);
                 foreach ($data['tiles'] as $tile) {
                     $this->row($out, [$tile['label'], $tile['value'], $tile['hint']]);

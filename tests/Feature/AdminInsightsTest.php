@@ -151,4 +151,27 @@ class AdminInsightsTest extends TestCase
         Sanctum::actingAs($admin);
         $this->get('/api/v1/admin/reports/exports/clubs?months=4')->assertUnprocessable();
     }
+
+    public function test_custom_report_periods_include_entire_lagos_dates_and_match_exports(): void
+    {
+        Sanctum::actingAs($this->admin());
+        $club = Club::factory()->create();
+        $day = now('Africa/Lagos')->subMonth()->startOfMonth()->addDays(5);
+        Payment::factory()->registration()->create([
+            'club_id' => $club->id, 'payable_type' => Club::class, 'payable_id' => $club->id,
+            'status' => PaymentStatus::Completed, 'amount' => 123400,
+            'completed_at' => $day->copy()->endOfDay()->utc(),
+        ]);
+        $date = $day->toDateString();
+        $query = "from={$date}&to={$date}";
+        $this->getJson("/api/v1/admin/reports?{$query}")->assertOk()
+            ->assertJsonPath('data.revenue_by_period.total', 123400)
+            ->assertJsonCount(1, 'data.revenue_by_period.points');
+        $this->assertStringContainsString('123400', $this->get("/api/v1/admin/reports/exports/payments?{$query}")->assertOk()->streamedContent());
+        $this->getJson('/api/v1/admin/reports?scope=all')->assertOk()
+            ->assertJsonPath('data.revenue_by_period.total', 123400);
+        $this->getJson('/api/v1/admin/reports?from='.$date)->assertUnprocessable();
+        $this->getJson('/api/v1/admin/reports?from=2026-12-10&to=2026-12-09')->assertUnprocessable();
+        $this->getJson('/api/v1/admin/reports?scope=all&months=3')->assertUnprocessable();
+    }
 }
