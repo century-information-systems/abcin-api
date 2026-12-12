@@ -85,6 +85,103 @@ class PaymentTest extends TestCase
             ->assertJsonPath('data.total_revenue', 6000000);
     }
 
+    // --- Search / date range / export (financial dashboard) -----------------
+
+    public function test_the_ledger_can_be_searched_by_club_name_payer_name_or_reference(): void
+    {
+        $club = Club::factory()->create(['name' => 'Lagos Badminton Club']);
+        $other = Club::factory()->create(['name' => 'Kano Smashers']);
+        $mine = Payment::factory()->registration()->create([
+            'payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id,
+            'paystack_reference' => 'ABCIN-FINDME',
+        ]);
+        Payment::factory()->registration()->create([
+            'payable_type' => Club::class, 'payable_id' => $other->id, 'club_id' => $other->id,
+        ]);
+
+        Sanctum::actingAs($this->userWithRole(Role::FinancialSecretary));
+
+        $this->getJson('/api/v1/payments?search=Lagos')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $mine->id);
+        $this->getJson('/api/v1/payments?search=FINDME')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $mine->id);
+    }
+
+    public function test_the_ledger_can_be_filtered_by_date_range(): void
+    {
+        $inRange = Payment::factory()->create(['created_at' => '2026-06-15']);
+        Payment::factory()->create(['created_at' => '2026-01-01']);
+
+        Sanctum::actingAs($this->userWithRole(Role::FinancialSecretary));
+
+        $this->getJson('/api/v1/payments?date_from=2026-06-01&date_to=2026-06-30')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $inRange->id);
+    }
+
+    public function test_summary_breaks_down_revenue_by_type_and_includes_pending_amount(): void
+    {
+        Payment::factory()->registration()->create(['amount' => 6000000]); // completed, club_registration
+        Payment::factory()->create(['type' => 'player_dues', 'amount' => 500000]); // completed
+        Payment::factory()->pending()->create(['amount' => 300000]);
+
+        Sanctum::actingAs($this->userWithRole(Role::FinancialSecretary));
+
+        $summary = $this->getJson('/api/v1/payments/summary')->assertOk();
+
+        $summary->assertJsonPath('data.revenue_by_type.club_registration', 6000000)
+            ->assertJsonPath('data.revenue_by_type.player_dues', 500000)
+            ->assertJsonPath('data.pending_amount', 300000);
+        $this->assertCount(12, $summary->json('data.revenue_by_month'));
+    }
+
+    public function test_a_club_cannot_see_another_clubs_breakdown_even_when_it_asks_for_it(): void
+    {
+        $club = Club::factory()->create();
+        $other = Club::factory()->create();
+        Payment::factory()->registration()->create([
+            'payable_type' => Club::class, 'payable_id' => $other->id, 'club_id' => $other->id,
+            'status' => PaymentStatus::Completed->value, 'amount' => 6000000,
+        ]);
+
+        Sanctum::actingAs($club->user);
+
+        $this->getJson('/api/v1/payments/summary?club_id='.$other->id)
+            ->assertOk()->assertJsonPath('data.total_revenue', 0);
+    }
+
+    public function test_export_streams_a_csv_of_the_filtered_rows(): void
+    {
+        $club = Club::factory()->create(['name' => 'Lagos Badminton Club']);
+        Payment::factory()->registration()->create([
+            'payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id,
+            'paystack_reference' => 'ABCIN-EXPORT1', 'amount' => 6000000,
+        ]);
+
+        Sanctum::actingAs($this->userWithRole(Role::FinancialSecretary));
+
+        $response = $this->get('/api/v1/payments/export');
+
+        $response->assertOk();
+        $csv = $response->streamedContent();
+        $this->assertStringContainsString('ABCIN-EXPORT1', $csv);
+        $this->assertStringContainsString('Lagos Badminton Club', $csv);
+        $this->assertStringContainsString('60,000.00', $csv);
+    }
+
+    public function test_a_club_only_exports_its_own_payments_even_if_it_asks_for_another_clubs(): void
+    {
+        $club = Club::factory()->create();
+        $other = Club::factory()->create(['name' => 'Kano Smashers']);
+        Payment::factory()->registration()->create([
+            'payable_type' => Club::class, 'payable_id' => $other->id, 'club_id' => $other->id,
+        ]);
+
+        Sanctum::actingAs($club->user);
+
+        $csv = $this->get('/api/v1/payments/export?club_id='.$other->id)->assertOk()->streamedContent();
+        $this->assertStringNotContainsString('Kano Smashers', $csv);
+    }
+
     public function test_a_payer_can_view_their_own_payment_but_not_someone_elses(): void
     {
         $club = Club::factory()->create();

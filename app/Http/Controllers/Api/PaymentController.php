@@ -43,14 +43,10 @@ class PaymentController extends Controller
     {
         Gate::authorize('viewAny', Payment::class);
 
-        $filters = $request->validated();
-
-        if ($request->user()->hasRole(Role::Club->value)) {
-            try {
-                $filters['club_id'] = $this->ownClubId($request);
-            } catch (\InvalidArgumentException $e) {
-                return $this->error($e->getMessage(), 400);
-            }
+        try {
+            $filters = $this->scopedFilters($request);
+        } catch (\InvalidArgumentException $e) {
+            return $this->error($e->getMessage(), 400);
         }
 
         $payments = $this->paymentService->ledger($filters);
@@ -58,18 +54,74 @@ class PaymentController extends Controller
         return $this->paginated($payments, PaymentResource::collection($payments->items()));
     }
 
-    /** GET /payments/summary */
-    public function summary(Request $request): JsonResponse
+    /** GET /payments/summary — honors the same filters as the ledger (search, club_id, type, date range). */
+    public function summary(ListPaymentsRequest $request): JsonResponse
     {
         Gate::authorize('viewAny', Payment::class);
 
         try {
-            $clubId = $request->user()->hasRole(Role::Club->value) ? $this->ownClubId($request) : null;
+            $filters = $this->scopedFilters($request);
         } catch (\InvalidArgumentException $e) {
             return $this->error($e->getMessage(), 400);
         }
 
-        return $this->ok($this->paymentService->summary($clubId));
+        return $this->ok($this->paymentService->summary($filters));
+    }
+
+    /** GET /payments/export — the same filtered rows as the ledger, as a CSV download. */
+    public function export(ListPaymentsRequest $request): StreamedResponse|JsonResponse
+    {
+        Gate::authorize('viewAny', Payment::class);
+
+        try {
+            $filters = $this->scopedFilters($request);
+        } catch (\InvalidArgumentException $e) {
+            return $this->error($e->getMessage(), 400);
+        }
+
+        $rows = $this->paymentService->exportRows($filters);
+
+        return response()->streamDownload(function () use ($rows) {
+            $handle = fopen('php://output', 'w');
+            fputcsv($handle, ['Date', 'Type', 'Period', 'Payer', 'Club', 'Amount (NGN)', 'Method', 'Status', 'Reference']);
+
+            foreach ($rows as $payment) {
+                fputcsv($handle, [
+                    $payment->created_at?->toDateString(),
+                    $payment->type->value,
+                    $payment->slot_key,
+                    $payment->payable?->name,
+                    $payment->club?->name,
+                    number_format($payment->amount / 100, 2),
+                    $payment->method->value,
+                    $payment->status->value,
+                    $payment->paystack_reference,
+                ]);
+            }
+
+            fclose($handle);
+        }, 'payments-'.now()->format('Y-m-d').'.csv', ['Content-Type' => 'text/csv']);
+    }
+
+    /**
+     * Validated filters with club_id forced to the caller's own club for a
+     * Club-role user — never trusts any client-supplied club_id, so a club
+     * can't see another club's payments/breakdown/export by passing a
+     * different one in the query string.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function scopedFilters(ListPaymentsRequest $request): array
+    {
+        $filters = $request->validated();
+
+        if ($request->user()->hasRole(Role::Club->value)) {
+            $filters['club_id'] = $this->ownClubId($request);
+        }
+
+        return $filters;
     }
 
     /**
