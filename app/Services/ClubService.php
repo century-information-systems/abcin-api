@@ -16,6 +16,7 @@ use App\Models\Membership;
 use App\Models\Payment;
 use App\Models\Player;
 use App\Models\User;
+use App\Rules\NigerianPhone;
 use App\Services\Concerns\EnforcesMembershipRules;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
@@ -132,6 +133,11 @@ class ClubService
      * existing_club_id branch so the club gets exactly the same
      * logo/CAC/officials handling as a self-service claim.
      *
+     * The login is the chairman's own phone number, the same contact
+     * already being recorded for them — password starts out as that same
+     * phone number (hashed) and `must_change_password` forces a real one on
+     * first sign-in, same pattern as an imported player's account.
+     *
      * @param  array<string, mixed>  $data  validated RegisterExistingClubRequest data
      */
     public function registerExisting(Club $club, array $data): Club
@@ -144,10 +150,14 @@ class ClubService
             return DB::transaction(function () use ($club, $data) {
                 $user = User::create([
                     'name' => $data['chairman_name'],
-                    'email' => $data['email'],
-                    'phone' => $data['phone'],
-                    'password' => Hash::make($data['password']),
+                    'email' => $data['email'] ?? null,
+                    'phone' => $data['chairman_phone'],
+                    // Hashed in local 0-prefixed form, not the stored +234
+                    // login form — that's the form a person actually types
+                    // when told "your password is your phone number".
+                    'password' => Hash::make(NigerianPhone::toLocal($data['chairman_phone'])),
                     'status' => 'active',
+                    'must_change_password' => true,
                 ]);
                 $user->assignRole(Role::Club->value);
 
