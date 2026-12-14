@@ -22,6 +22,19 @@ class AdminDashboardController extends Controller
         abort_unless($request->user()->hasRole(Role::SuperAdmin->value), 403);
 
         $today = now()->startOfDay();
+        $monthStart = now()->startOfMonth();
+
+        $paymentTrend = [];
+        for ($offset = 5; $offset >= 0; $offset--) {
+            $month = $monthStart->copy()->subMonths($offset);
+            $paymentTrend[] = [
+                'period' => $month->format('Y-m'),
+                'label' => $month->format('M'),
+                'total' => (int) Payment::where('status', 'completed')
+                    ->whereBetween('completed_at', [$month, $month->copy()->endOfMonth()])
+                    ->sum('amount'),
+            ];
+        }
 
         return $this->ok([
             'generated_at' => now()->toIso8601String(),
@@ -31,6 +44,7 @@ class AdminDashboardController extends Controller
                 ->whereDate('completed_at', '>=', now()->startOfYear()->toDateString())
                 ->whereDate('completed_at', '<=', now()->endOfYear()->toDateString())
                 ->sum('amount'),
+            'payment_trend' => $paymentTrend,
             'pending_memberships' => Membership::where('status', 'pending')->count(),
             'pending_players' => Player::where('status', 'pending')->count(),
             'pending_payments' => Payment::where('status', 'pending')->count(),

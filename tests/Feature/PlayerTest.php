@@ -245,6 +245,21 @@ class PlayerTest extends TestCase
             ->assertCreated();
     }
 
+    public function test_a_new_player_can_pick_a_secondary_club_while_their_primary_is_still_pending(): void
+    {
+        $primaryClub = Club::factory()->create();
+        $secondaryClub = Club::factory()->create();
+        $player = Player::factory()->create(['user_id' => User::factory()->create()->id]);
+        Sanctum::actingAs($player->user);
+
+        // No transfer window open: onboarding lets both slots be requested.
+        $this->postJson("/api/v1/players/{$player->id}/memberships", ['club_id' => $primaryClub->id])
+            ->assertCreated()->assertJsonPath('data.type', 'primary');
+
+        $this->postJson("/api/v1/players/{$player->id}/memberships", ['club_id' => $secondaryClub->id, 'type' => 'secondary'])
+            ->assertCreated()->assertJsonPath('data.type', 'secondary');
+    }
+
     public function test_a_transfer_outside_an_open_window_is_rejected_even_for_a_valid_request(): void
     {
         $player = Player::factory()->create(['user_id' => User::factory()->create()->id]);

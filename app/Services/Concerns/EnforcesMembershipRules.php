@@ -39,7 +39,14 @@ trait EnforcesMembershipRules
         // they already belong somewhere (adding/changing a club from there).
         $hasExistingClub = $player->memberships()->where('status', '!=', MembershipStatus::Rejected)->exists();
 
-        if ($windows && $hasExistingClub && ! $windows->isOpen()) {
+        // Onboarding exception: a brand-new player who has only pending
+        // requests may pick a secondary club alongside their primary at
+        // registration time, even while transfers are closed — nothing is
+        // approved yet, so this isn't a transfer.
+        $onboardingSecondary = $type === MembershipType::Secondary
+            && $player->memberships()->where('status', MembershipStatus::Approved)->doesntExist();
+
+        if ($windows && $hasExistingClub && ! $windows->isOpen() && ! $onboardingSecondary) {
             $next = $windows->next();
             $message = $next
                 ? "Club transfers are closed. The next window opens {$next->opens_at->format('d M Y')}."
