@@ -13,6 +13,8 @@ use App\Models\Player;
 use App\Models\User;
 use App\Services\Concerns\EnforcesMembershipRules;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
@@ -151,6 +153,19 @@ class PlayerService
      */
     public function list(array $filters, User $user): LengthAwarePaginator
     {
+        return $this->filteredQuery($filters, $user)
+            ->latest('id')
+            ->paginate($filters['per_page'] ?? 15);
+    }
+
+    /**
+     * Shared by list(), summary() and exportRows() (same pattern as
+     * PaymentService::filteredQuery() / ClubService::filteredQuery()).
+     *
+     * @param  array{search?: string|null, status?: string|null, category?: string|null, club_id?: int|null, club_state?: string|null}  $filters
+     */
+    private function filteredQuery(array $filters, User $user): Builder
+    {
         return Player::query()
             ->when($filters['search'] ?? null, function ($query, string $search) {
                 $query->where(fn ($q) => $q
@@ -163,6 +178,11 @@ class PlayerService
                 'memberships',
                 fn ($q) => $q->where('club_id', $clubId)->where('status', '!=', MembershipStatus::Rejected),
             ))
+            ->when($filters['club_state'] ?? null, fn ($query, string $state) => $query->whereHas(
+                'memberships',
+                fn ($q) => $q->where('status', '!=', MembershipStatus::Rejected)
+                    ->whereHas('club', fn ($c) => $c->where('state', $state)),
+            ))
             // A Coordinator only ever sees players with a membership in its
             // own zone — mirrors ClubService::list()'s Coordinator scoping.
             ->when(
@@ -171,9 +191,38 @@ class PlayerService
                     'memberships.club',
                     fn ($q) => $q->whereIn('state', $user->coordinator?->zoneStates() ?? []),
                 ),
-            )
-            ->latest('id')
-            ->paginate($filters['per_page'] ?? 15);
+            );
+    }
+
+    /**
+     * KPI tiles for Players Management, honoring the same filters as list().
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array{total: int, active: int, pending: int, suspended: int}
+     */
+    public function summary(array $filters, User $user): array
+    {
+        $withStatus = fn (?string $status) => (clone $this->filteredQuery($filters, $user))
+            ->when($status, fn ($q) => $q->where('status', $status))
+            ->count();
+
+        return [
+            'total' => $withStatus(null),
+            'active' => $withStatus('active'),
+            'pending' => $withStatus('pending'),
+            'suspended' => $withStatus('suspended'),
+        ];
+    }
+
+    /**
+     * The same filtered rows as list(), unpaginated, for a CSV export.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return Collection<int, Player>
+     */
+    public function exportRows(array $filters, User $user): Collection
+    {
+        return $this->filteredQuery($filters, $user)->with('memberships.club')->latest('id')->get();
     }
 
     /**

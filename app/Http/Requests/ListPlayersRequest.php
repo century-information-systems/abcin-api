@@ -26,6 +26,7 @@ class ListPlayersRequest extends FormRequest
             'status' => ['nullable', Rule::in(['pending', 'active', 'suspended'])],
             'category' => ['nullable', Rule::in(PlayerCategory::values())],
             'club_id' => ['nullable', 'integer', 'exists:clubs,id'],
+            'club_state' => ['nullable', 'string', 'max:100'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'page' => ['nullable', 'integer', 'min:1'],
         ];

@@ -20,6 +20,7 @@ use App\Services\PlayerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * M4 — Players. Player self-registration goes through POST /auth/register
@@ -40,6 +41,41 @@ class PlayerController extends Controller
         $players = $this->playerService->list($request->validated(), $request->user());
 
         return $this->paginated($players, PlayerResource::collection($players->items()));
+    }
+
+    /** GET /players/summary — KPI tiles, honoring the same filters as index(). */
+    public function summary(ListPlayersRequest $request): JsonResponse
+    {
+        Gate::authorize('viewAny', Player::class);
+
+        return $this->ok($this->playerService->summary($request->validated(), $request->user()));
+    }
+
+    /** GET /players/export — the same filtered rows as index(), as a CSV download. */
+    public function export(ListPlayersRequest $request): StreamedResponse
+    {
+        Gate::authorize('viewAny', Player::class);
+
+        $rows = $this->playerService->exportRows($request->validated(), $request->user());
+
+        return response()->streamDownload(function () use ($rows) {
+            $handle = fopen('php://output', 'w');
+            fputcsv($handle, ['Player', 'Player ID', 'Category', 'Email', 'Phone', 'Club(s)', 'Status']);
+
+            foreach ($rows as $player) {
+                fputcsv($handle, [
+                    $player->name,
+                    $player->player_code,
+                    $player->category?->value,
+                    $player->email,
+                    $player->phone,
+                    $player->memberships->pluck('club.name')->filter()->implode(', '),
+                    $player->status,
+                ]);
+            }
+
+            fclose($handle);
+        }, 'players-'.now()->format('Y-m-d').'.csv', ['Content-Type' => 'text/csv']);
     }
 
     /** GET /players/{player} */

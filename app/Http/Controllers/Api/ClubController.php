@@ -16,8 +16,10 @@ use App\Services\ClubImportService;
 use App\Services\ClubService;
 use App\Services\FileStorageService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * M3 — Clubs. Club registration itself goes through POST /auth/register
@@ -38,6 +40,42 @@ class ClubController extends Controller
         $clubs = $this->clubService->list($request->validated(), $request->user());
 
         return $this->paginated($clubs, ClubResource::collection($clubs->items()));
+    }
+
+    /** GET /clubs/summary — KPI tiles, honoring the same filters as index(). */
+    public function summary(ListClubsRequest $request): JsonResponse
+    {
+        Gate::authorize('viewAny', Club::class);
+
+        return $this->ok($this->clubService->summary($request->validated(), $request->user()));
+    }
+
+    /** GET /clubs/export — the same filtered rows as index(), as a CSV download. */
+    public function export(ListClubsRequest $request): StreamedResponse
+    {
+        Gate::authorize('viewAny', Club::class);
+
+        $rows = $this->clubService->exportRows($request->validated(), $request->user());
+
+        return response()->streamDownload(function () use ($rows) {
+            $handle = fopen('php://output', 'w');
+            fputcsv($handle, ['Club', 'Club code', 'State', 'Chairman', 'Members', 'Registered', 'Status', 'Existing club']);
+
+            foreach ($rows as $club) {
+                fputcsv($handle, [
+                    $club->name,
+                    $club->club_code,
+                    $club->state,
+                    $club->chairman_name,
+                    $club->members_count,
+                    $club->registration_date?->toDateString(),
+                    $club->status->value,
+                    $club->is_existing ? 'Yes' : 'No',
+                ]);
+            }
+
+            fclose($handle);
+        }, 'clubs-'.now()->format('Y-m-d').'.csv', ['Content-Type' => 'text/csv']);
     }
 
     /**
@@ -69,6 +107,20 @@ class ClubController extends Controller
         Gate::authorize('update', $club);
 
         return $this->ok(new ClubResource($this->clubService->update($club, $request->validated())), 'Club updated.');
+    }
+
+    /**
+     * PATCH /clubs/{club}/state — an imported club confirming its state on
+     * first login. Authorized via the plain `view` check (any owner), not
+     * `update`'s good-standing gate — see ClubService::completeProfile().
+     */
+    public function updateState(Request $request, Club $club): JsonResponse
+    {
+        Gate::authorize('view', $club);
+
+        $data = $request->validate(['state' => ['required', 'string', 'max:100']]);
+
+        return $this->ok(new ClubResource($this->clubService->completeProfile($club, $data['state'])), 'Club updated.');
     }
 
     /** POST /clubs/{club}/approve — also reinstates a suspended club. */
