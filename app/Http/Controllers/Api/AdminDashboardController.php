@@ -27,9 +27,9 @@ class AdminDashboardController extends Controller
             'generated_at' => now()->toIso8601String(),
             'clubs' => Club::count(),
             'players' => Player::count(),
-            'confirmed_payments_this_month' => (int) Payment::where('status', 'completed')
-                ->whereDate('completed_at', '>=', now()->startOfMonth()->toDateString())
-                ->whereDate('completed_at', '<=', now()->endOfMonth()->toDateString())
+            'confirmed_payments_this_year' => (int) Payment::where('status', 'completed')
+                ->whereDate('completed_at', '>=', now()->startOfYear()->toDateString())
+                ->whereDate('completed_at', '<=', now()->endOfYear()->toDateString())
                 ->sum('amount'),
             'pending_memberships' => Membership::where('status', 'pending')->count(),
             'pending_players' => Player::where('status', 'pending')->count(),

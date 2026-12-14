@@ -139,6 +139,16 @@ class ClubController extends Controller
         return $this->ok(new ClubResource($this->clubService->suspend($club)), 'Club suspended.');
     }
 
+    /** DELETE /clubs/{club} — Super Admin only. */
+    public function destroy(Club $club): JsonResponse
+    {
+        Gate::authorize('delete', $club);
+
+        $this->clubService->delete($club);
+
+        return $this->ok(null, 'Club deleted.');
+    }
+
     /**
      * POST /clubs/{club}/register-existing — an admin filling in a
      * paper-registry club's details and creating its login on its behalf.

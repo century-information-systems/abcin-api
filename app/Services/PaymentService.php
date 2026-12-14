@@ -324,7 +324,59 @@ class PaymentService
             ->when($filters['date_to'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '<=', $v));
     }
 
-    /** When a club last renewed (or registered, if never renewed), plus a year — unless it's an existing club that has never paid a renewal here, which is due right away (ABCIN has no record of when it last actually renewed). */
+    /**
+     * Every club gets one calendar month before its first ABCIN fee is due,
+     * so a newly approved club can start operating without a pay-now prompt
+     * on day one. After this grace window the normal standing rules apply.
+     */
+    public const FEE_GRACE_MONTHS = 1;
+
+    /** When a club's unpaid registration fee falls due (one month after registration). */
+    public function registrationFeeDueDate(Club $club): ?CarbonImmutable
+    {
+        if ($this->hasPaidRegistration($club)) {
+            return null;
+        }
+
+        return $this->feeGraceEndsAt($club);
+    }
+
+    /** End of the one-month grace window counted from the club's registration date. */
+    public function feeGraceEndsAt(Club $club): ?CarbonImmutable
+    {
+        $anchor = $club->registration_date ?? $club->created_at;
+
+        return $anchor
+            ? CarbonImmutable::parse($anchor)->addMonthNoOverflow()->startOfDay()
+            : null;
+    }
+
+    /** True while the club is still inside its initial one-month fee grace window. */
+    public function isWithinFeeGracePeriod(Club $club): bool
+    {
+        if ($this->hasPaidRegistration($club)) {
+            if (! $club->is_existing) {
+                return false;
+            }
+
+            $hasRenewal = $club->payments()
+                ->where('type', PaymentType::ClubRenewal->value)
+                ->where('status', PaymentStatus::Completed->value)
+                ->exists();
+
+            if ($hasRenewal) {
+                return false;
+            }
+        }
+
+        $dueAt = $this->hasPaidRegistration($club)
+            ? $this->renewalDueDate($club)
+            : $this->registrationFeeDueDate($club);
+
+        return $dueAt !== null && $dueAt->isFuture();
+    }
+
+    /** When a club last renewed (or registered, if never renewed), plus a year — unless it's an existing club that has never paid a renewal here, which is due after its one-month grace window (ABCIN has no record of when it last actually renewed). */
     public function renewalDueDate(Club $club): ?CarbonImmutable
     {
         $lastRenewal = $club->payments()
@@ -334,7 +386,7 @@ class PaymentService
             ->first();
 
         if (! $lastRenewal && $club->is_existing) {
-            return CarbonImmutable::now();
+            return $this->feeGraceEndsAt($club);
         }
 
         $anchor = $lastRenewal?->completed_at ?? $club->registration_date;
@@ -387,7 +439,13 @@ class PaymentService
     public function standingReason(Club $club): ?string
     {
         if (! $this->hasPaidRegistration($club)) {
-            return 'registration_unpaid';
+            $dueAt = $this->registrationFeeDueDate($club);
+
+            if ($dueAt !== null && ! $dueAt->isFuture()) {
+                return 'registration_unpaid';
+            }
+
+            return null;
         }
 
         $dueAt = $this->renewalDueDate($club);

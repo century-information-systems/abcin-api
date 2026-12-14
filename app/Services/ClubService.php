@@ -348,8 +348,13 @@ class ClubService
     {
         // Only gate first-time activation — this method also reinstates an
         // already-registered club from `suspended`, which doesn't owe the
-        // registration fee again.
-        if ($club->status === ClubStatus::Pending && ! $this->paymentService->hasPaidRegistration($club)) {
+        // registration fee again. A brand-new club gets one month of grace
+        // before the fee is due, so approval during that window is allowed.
+        if (
+            $club->status === ClubStatus::Pending
+            && ! $this->paymentService->hasPaidRegistration($club)
+            && ! $this->paymentService->isWithinFeeGracePeriod($club)
+        ) {
             throw new \InvalidArgumentException('The club has not paid its registration fee yet.');
         }
 
@@ -384,6 +389,28 @@ class ClubService
 
             return $club->fresh();
         });
+    }
+
+    /**
+     * Permanently remove a club, its roster/officials/payments (cascade) and
+     * the club's own login account. Files under clubs/{id} are removed by
+     * Club::booted()'s deleting hook.
+     */
+    public function delete(Club $club): void
+    {
+        $owner = $club->user;
+        $label = "{$club->name} ({$club->club_code})";
+
+        DB::transaction(function () use ($club, $owner) {
+            $club->delete();
+
+            if ($owner !== null) {
+                $owner->tokens()->delete();
+                $owner->delete();
+            }
+        });
+
+        Log::info("Club deleted: {$label}");
     }
 
     /**

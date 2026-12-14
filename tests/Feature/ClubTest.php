@@ -395,6 +395,51 @@ class ClubTest extends TestCase
         $this->postJson('/api/v1/auth/login', ['identifier' => 'club@example.com', 'password' => 'password1'])->assertOk();
     }
 
+    public function test_a_super_admin_can_delete_a_club_and_its_login_and_files(): void
+    {
+        $club = Club::factory()->create();
+        $owner = $club->user;
+        $owner->createToken('test');
+        $club->update([
+            'logo_path' => UploadedFile::fake()->image('logo.png')->store("clubs/{$club->id}", 'public'),
+        ]);
+        $player = Player::factory()->create();
+        $membership = Membership::factory()->for($player)->for($club)->create();
+        $payment = Payment::factory()->registration()->create([
+            'payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id,
+        ]);
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $this->deleteJson("/api/v1/clubs/{$club->id}")
+            ->assertOk()
+            ->assertJsonPath('message', 'Club deleted.');
+
+        $this->assertDatabaseMissing('clubs', ['id' => $club->id]);
+        $this->assertDatabaseMissing('users', ['id' => $owner->id]);
+        $this->assertDatabaseMissing('personal_access_tokens', ['tokenable_id' => $owner->id]);
+        $this->assertDatabaseMissing('club_officials', ['club_id' => $club->id]);
+        $this->assertDatabaseMissing('memberships', ['id' => $membership->id]);
+        $this->assertDatabaseMissing('payments', ['id' => $payment->id]);
+        $this->assertSame([], Storage::disk('public')->allFiles("clubs/{$club->id}"));
+    }
+
+    public function test_only_a_super_admin_can_delete_a_club(): void
+    {
+        $club = Club::factory()->create();
+
+        Sanctum::actingAs($club->user);
+        $this->deleteJson("/api/v1/clubs/{$club->id}")->assertForbidden();
+
+        Sanctum::actingAs($this->userWithRole(Role::Secretary));
+        $this->deleteJson("/api/v1/clubs/{$club->id}")->assertForbidden();
+
+        Sanctum::actingAs($this->userWithRole(Role::Player));
+        $this->deleteJson("/api/v1/clubs/{$club->id}")->assertForbidden();
+
+        $this->assertDatabaseHas('clubs', ['id' => $club->id]);
+        $this->assertDatabaseHas('users', ['id' => $club->user_id]);
+    }
+
     // --- Members ----------------------------------------------------------
 
     public function test_a_club_can_add_edit_and_remove_members(): void

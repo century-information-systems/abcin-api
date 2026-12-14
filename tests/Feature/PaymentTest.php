@@ -255,9 +255,21 @@ class PaymentTest extends TestCase
         ]);
     }
 
-    public function test_a_pending_club_cannot_be_approved_before_its_registration_fee_is_paid(): void
+    public function test_a_pending_club_can_be_approved_during_its_one_month_grace_period(): void
     {
-        $club = Club::factory()->pending()->create();
+        $club = Club::factory()->pending()->create(); // registered today — inside grace
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $this->postJson("/api/v1/clubs/{$club->id}/approve")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'active');
+    }
+
+    public function test_a_pending_club_cannot_be_approved_after_its_grace_period_without_paying(): void
+    {
+        $club = Club::factory()->pending()->create([
+            'registration_date' => now()->subMonths(2)->toDateString(),
+        ]);
         Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
 
         $this->postJson("/api/v1/clubs/{$club->id}/approve")->assertStatus(400);
@@ -295,14 +307,22 @@ class PaymentTest extends TestCase
         $this->assertDatabaseCount('payments', 0);
     }
 
-    public function test_an_existing_club_with_no_renewal_yet_owes_it_immediately(): void
+    public function test_an_existing_club_gets_one_month_before_its_renewal_is_due(): void
     {
         $club = Club::factory()->create(['is_existing' => true]);
         Sanctum::actingAs($club->user);
 
         $this->getJson("/api/v1/clubs/{$club->id}")
             ->assertOk()
-            ->assertJsonPath('data.renewal_due_at', now()->toDateString())
+            ->assertJsonPath('data.renewal_due_at', now()->addMonthNoOverflow()->toDateString())
+            ->assertJsonPath('data.fee_grace_active', true)
+            ->assertJsonPath('data.standing_reason', null);
+
+        $this->travel(2)->months();
+
+        $this->getJson("/api/v1/clubs/{$club->id}")
+            ->assertOk()
+            ->assertJsonPath('data.fee_grace_active', false)
             ->assertJsonPath('data.standing_reason', 'renewal_overdue');
     }
 
@@ -334,9 +354,25 @@ class PaymentTest extends TestCase
 
     // --- CR-8: an overdue club is read-only everywhere except paying ----------
 
-    public function test_a_club_with_an_unpaid_registration_cannot_edit_its_own_profile(): void
+    public function test_a_new_club_can_operate_during_its_one_month_grace_period(): void
     {
-        $club = Club::factory()->create(); // not is_existing, no registration payment
+        $club = Club::factory()->create(); // not is_existing, no registration payment, registered today
+        Sanctum::actingAs($club->user);
+
+        $this->getJson("/api/v1/clubs/{$club->id}")
+            ->assertOk()
+            ->assertJsonPath('data.in_good_standing', true)
+            ->assertJsonPath('data.fee_grace_active', true)
+            ->assertJsonPath('data.standing_reason', null);
+
+        $this->patchJson("/api/v1/clubs/{$club->id}", ['address' => 'New address'])->assertOk();
+    }
+
+    public function test_a_club_with_an_unpaid_registration_cannot_edit_its_own_profile_once_grace_ends(): void
+    {
+        $club = Club::factory()->create([
+            'registration_date' => now()->subMonths(2)->toDateString(),
+        ]); // not is_existing, no registration payment, grace window over
         Sanctum::actingAs($club->user);
 
         $this->getJson("/api/v1/clubs/{$club->id}")
@@ -349,7 +385,10 @@ class PaymentTest extends TestCase
 
     public function test_a_club_with_an_overdue_renewal_cannot_edit_its_own_profile_either(): void
     {
-        $club = Club::factory()->create(['is_existing' => true]); // registration "paid", but renewal is due now
+        $club = Club::factory()->create([
+            'is_existing' => true,
+            'registration_date' => now()->subMonths(2)->toDateString(),
+        ]); // registration "paid", but grace window and renewal are over
 
         $this->assertSame('renewal_overdue', app(PaymentService::class)->standingReason($club));
 
@@ -359,7 +398,10 @@ class PaymentTest extends TestCase
 
     public function test_an_overdue_club_can_still_view_its_data_and_pay(): void
     {
-        $club = Club::factory()->create(['is_existing' => true]);
+        $club = Club::factory()->create([
+            'is_existing' => true,
+            'registration_date' => now()->subMonths(2)->toDateString(),
+        ]);
         $this->fakePaystackInitialize();
         Sanctum::actingAs($club->user);
 

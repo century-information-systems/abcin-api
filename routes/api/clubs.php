@@ -16,6 +16,7 @@ Route::middleware('auth:sanctum')->prefix('clubs')->group(function () {
     Route::post('import', [ClubController::class, 'import']);
     Route::get('{club}', [ClubController::class, 'show']);
     Route::patch('{club}', [ClubController::class, 'update']);
+    Route::delete('{club}', [ClubController::class, 'destroy']);
     Route::patch('{club}/state', [ClubController::class, 'updateState']);
     Route::post('{club}/approve', [ClubController::class, 'approve']);
     Route::post('{club}/suspend', [ClubController::class, 'suspend']);

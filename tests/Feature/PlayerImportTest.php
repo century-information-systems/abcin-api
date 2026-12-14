@@ -54,7 +54,10 @@ class PlayerImportTest extends TestCase
 
     public function test_an_unpaid_clubs_import_is_blocked_the_same_as_a_single_add(): void
     {
-        $club = Club::factory()->create();
+        // Past its one-month grace period without a registration payment.
+        $club = Club::factory()->create([
+            'registration_date' => now()->subMonths(2)->toDateString(),
+        ]);
         Sanctum::actingAs($club->user);
 
         $response = $this->post("/api/v1/clubs/{$club->id}/members/import", ['file' => $this->csv([
