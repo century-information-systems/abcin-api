@@ -112,6 +112,10 @@ class GalleryTest extends TestCase
         Sanctum::actingAs($this->userWithRole(Role::Player));
         $this->getJson('/api/v1/admin/gallery')->assertForbidden();
         $this->deleteJson("/api/v1/admin/gallery/{$photo->id}")->assertForbidden();
+        $this->post('/api/v1/admin/gallery/batch', [
+            'images' => [UploadedFile::fake()->image('blocked.jpg')],
+            'collection' => 'championships',
+        ], ['Accept' => 'application/json'])->assertForbidden();
 
         Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
         $this->getJson('/api/v1/admin/gallery')->assertOk();
@@ -130,6 +134,68 @@ class GalleryTest extends TestCase
             'alt' => 'Final',
             'collection' => 'not-a-collection',
         ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors(['collection']);
+    }
+
+    public function test_a_content_manager_can_upload_several_photos_in_one_batch(): void
+    {
+        Sanctum::actingAs($this->userWithRole(Role::ContentManager));
+
+        $response = $this->post('/api/v1/admin/gallery/batch', [
+            'images' => [
+                UploadedFile::fake()->image('first.jpg'),
+                UploadedFile::fake()->image('second.png'),
+            ],
+            'alt' => 'Club finals',
+            'caption' => 'Finals day in Abuja',
+            'collection' => 'championships',
+            'year' => 2026,
+        ], ['Accept' => 'application/json']);
+
+        $response->assertStatus(201)
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('message', '2 photos uploaded.')
+            ->assertJsonPath('data.0.alt', 'Club finals (1)')
+            ->assertJsonPath('data.1.alt', 'Club finals (2)')
+            ->assertJsonPath('data.0.caption', 'Finals day in Abuja')
+            ->assertJsonPath('data.1.is_published', false);
+
+        $this->assertDatabaseCount('gallery_images', 2);
+
+        foreach (GalleryImage::all() as $image) {
+            Storage::disk('public')->assertExists($image->image_path);
+        }
+    }
+
+    public function test_a_batch_without_alt_text_derives_one_alt_from_each_file_name(): void
+    {
+        Sanctum::actingAs($this->userWithRole(Role::ContentManager));
+
+        $this->post('/api/v1/admin/gallery/batch', [
+            'images' => [
+                UploadedFile::fake()->image('alpha-shot.jpg'),
+                UploadedFile::fake()->image('beta_shot.png'),
+            ],
+            'collection' => 'community',
+        ], ['Accept' => 'application/json'])
+            ->assertStatus(201)
+            ->assertJsonPath('data.0.alt', 'Alpha shot')
+            ->assertJsonPath('data.1.alt', 'Beta shot');
+    }
+
+    public function test_a_batch_needs_at_least_one_valid_image_and_a_known_collection(): void
+    {
+        Sanctum::actingAs($this->userWithRole(Role::ContentManager));
+
+        $this->postJson('/api/v1/admin/gallery/batch', ['collection' => 'championships'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['images']);
+
+        $this->post('/api/v1/admin/gallery/batch', [
+            'images' => [UploadedFile::fake()->create('notes.pdf', 10, 'application/pdf')],
+            'collection' => 'not-a-collection',
+        ], ['Accept' => 'application/json'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['images.0', 'collection']);
     }
 
     /**
