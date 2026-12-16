@@ -684,6 +684,48 @@ class ClubService
             ->findOrFail($id);
     }
 
+    /**
+     * Counts of a club's roster by category and gender, for the public club
+     * page. Aggregates only — no names, and nothing a visitor couldn't
+     * already work out from the roster itself, which is public via
+     * GET /public/players?club=.
+     *
+     * Players who never had a category or gender recorded are reported as
+     * their own bucket rather than dropped, so the parts add up to the
+     * members_count shown beside them.
+     *
+     * @return array{by_category: array<string, int>, by_gender: array<string, int>}
+     */
+    public function publicMemberStats(Club $club): array
+    {
+        $tally = function (string $column, string $blankLabel) use ($club) {
+            $rows = Player::query()
+                ->join('memberships', 'memberships.player_id', '=', 'players.id')
+                ->where('memberships.club_id', $club->id)
+                ->where('memberships.status', '!=', MembershipStatus::Rejected)
+                ->selectRaw("players.{$column} as bucket, COUNT(DISTINCT players.id) as total")
+                ->groupBy('bucket')
+                ->get();
+
+            $totals = [];
+            foreach ($rows as $row) {
+                // '' on imported rows, NULL on self-registered ones — SQL
+                // groups those separately, so fold and ADD rather than key.
+                $label = ((string) ($row->bucket ?? '')) === '' ? $blankLabel : (string) $row->bucket;
+                $totals[$label] = ($totals[$label] ?? 0) + (int) $row->total;
+            }
+
+            arsort($totals);
+
+            return $totals;
+        };
+
+        return [
+            'by_category' => $tally('category', 'Not recorded'),
+            'by_gender' => $tally('gender', 'Not recorded'),
+        ];
+    }
+
     // --- CR-12: club excos --------------------------------------------------
 
     /**

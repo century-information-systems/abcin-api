@@ -33,6 +33,14 @@ class PublicClubController extends Controller
     /** GET /public/clubs/{club} */
     public function show(int $club): JsonResponse
     {
-        return $this->ok(new PublicClubResource($this->clubService->publicShow($club)));
+        $found = $this->clubService->publicShow($club);
+
+        // Stats ride on the detail response rather than a second endpoint:
+        // the page needs them on first paint, and they are derived from the
+        // same roster the resource already counts.
+        return $this->ok([
+            ...(new PublicClubResource($found))->resolve(),
+            'member_stats' => $this->clubService->publicMemberStats($found),
+        ]);
     }
 }
