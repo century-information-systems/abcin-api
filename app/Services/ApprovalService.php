@@ -6,12 +6,14 @@ namespace App\Services;
 
 use App\Enums\MembershipStatus;
 use App\Enums\Role;
+use App\Mail\MembershipApprovedMail;
 use App\Models\Membership;
 use App\Models\Player;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 
 /**
  * The decision, not the record. Clubs create pending memberships
@@ -85,7 +87,7 @@ class ApprovalService
             throw new \InvalidArgumentException('This request has already been decided.');
         }
 
-        return DB::transaction(function () use ($membership) {
+        $approved = DB::transaction(function () use ($membership) {
             $membership->update([
                 'status' => MembershipStatus::Approved,
                 'approved_by' => auth()->id(),
@@ -97,6 +99,19 @@ class ApprovalService
 
             return $membership->fresh(['player', 'club']);
         });
+
+        // Outside the transaction, failures swallowed: an approved membership
+        // stays approved even if the mail can't be queued. A club-added member
+        // often has no email at all, which is not an error.
+        if ($email = $approved->player?->email) {
+            try {
+                Mail::to($email)->queue(new MembershipApprovedMail($approved));
+            } catch (\Throwable $e) {
+                Log::warning("Membership approval email not queued for membership {$approved->id}: {$e->getMessage()}");
+            }
+        }
+
+        return $approved;
     }
 
     /**

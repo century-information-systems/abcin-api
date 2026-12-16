@@ -10,6 +10,7 @@ use App\Enums\MembershipType;
 use App\Enums\OfficialRole;
 use App\Enums\PaymentStatus;
 use App\Enums\Role;
+use App\Mail\ClubApprovedMail;
 use App\Models\Club;
 use App\Models\ClubOfficial;
 use App\Models\Membership;
@@ -25,6 +26,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 
 class ClubService
@@ -358,7 +360,7 @@ class ClubService
             throw new \InvalidArgumentException('The club has not paid its registration fee yet.');
         }
 
-        return DB::transaction(function () use ($club) {
+        $approved = DB::transaction(function () use ($club) {
             $club->update(['status' => ClubStatus::Active]);
 
             // Reinstating a suspended club re-enables its login.
@@ -370,6 +372,27 @@ class ClubService
 
             return $club->fresh();
         });
+
+        $this->notifyApproved($approved, $club->user?->email);
+
+        return $approved;
+    }
+
+    /**
+     * Outside the transaction, and swallowing its own failures: a club that
+     * has been approved stays approved even if the mail can't be queued.
+     */
+    private function notifyApproved(Club $club, ?string $email): void
+    {
+        if (! $email) {
+            return;
+        }
+
+        try {
+            Mail::to($email)->queue(new ClubApprovedMail($club));
+        } catch (\Throwable $e) {
+            Log::warning("Club approval email not queued for club {$club->id}: {$e->getMessage()}");
+        }
     }
 
     /** Suspending a club also blocks its account's login and revokes its tokens. */

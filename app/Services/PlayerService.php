@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Enums\MembershipStatus;
 use App\Enums\MembershipType;
 use App\Enums\Role;
+use App\Mail\PlayerVerifiedMail;
 use App\Models\Club;
 use App\Models\Membership;
 use App\Models\Player;
@@ -18,6 +19,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
 class PlayerService
@@ -274,7 +276,7 @@ class PlayerService
             throw new \InvalidArgumentException('This player has no NIN on file yet — they must add one before they can be verified.');
         }
 
-        return DB::transaction(function () use ($player, $verifier) {
+        $verified = DB::transaction(function () use ($player, $verifier) {
             $player->status = 'active';
             $player->verified_at = now();
             $player->verified_by = $verifier->id;
@@ -293,6 +295,19 @@ class PlayerService
 
             return $player->fresh();
         });
+
+        // Outside the transaction, failures swallowed: a verified player stays
+        // verified even if the mail can't be queued. An imported player often
+        // has no email, which is not an error.
+        if ($email = $verified->email ?? $verified->user?->email) {
+            try {
+                Mail::to($email)->queue(new PlayerVerifiedMail($verified));
+            } catch (\Throwable $e) {
+                Log::warning("Player verification email not queued for player {$verified->id}: {$e->getMessage()}");
+            }
+        }
+
+        return $verified;
     }
 
     /** Suspending a player also blocks its account's login and revokes its tokens. */
