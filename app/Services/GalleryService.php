@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Models\GalleryImage;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -80,7 +81,7 @@ class GalleryService
      * Upload several photos in one request, sharing the same metadata. When no
      * alt text is supplied each photo derives one from its own file name.
      *
-     * @param  list<\Illuminate\Http\UploadedFile>  $images
+     * @param  list<UploadedFile>  $images
      * @param  array{alt?: string|null, caption?: string|null, event?: string|null, year?: int|null, collection: string}  $data
      * @return Collection<int, GalleryImage>
      */
