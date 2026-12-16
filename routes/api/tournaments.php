@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\BracketController;
 use App\Http\Controllers\Api\TournamentController;
 use App\Http\Controllers\Api\TournamentGameResultController;
 use App\Http\Controllers\Api\TournamentPaymentController;
+use App\Http\Controllers\Api\TournamentWinnerController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('tournament-events/catalog', [TournamentController::class, 'catalog']);
@@ -25,6 +26,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('admin/tournaments/{tournament}/audit', [TournamentController::class, 'audit']);
     Route::post('admin/tournaments/{tournament}/assets', [TournamentController::class, 'upload']);
     Route::get('admin/tournaments/{tournament}/entries', [TournamentController::class, 'entries']);
+    Route::get('admin/tournaments/{tournament}/winners', [TournamentWinnerController::class, 'index']);
+    Route::post('admin/tournaments/{tournament}/winners', [TournamentWinnerController::class, 'store']);
+    Route::patch('admin/tournament-winners/{winner}', [TournamentWinnerController::class, 'update']);
+    Route::delete('admin/tournament-winners/{winner}', [TournamentWinnerController::class, 'destroy']);
     Route::patch('admin/event-entries/{entry}/review', [TournamentController::class, 'review']);
     Route::post('tournament-events/{event}/enter', [TournamentController::class, 'enter']);
     Route::get('my-tournament-entries', [TournamentController::class, 'myEntries']);
