@@ -6,6 +6,7 @@ namespace App\Http\Requests;
 
 use App\Enums\DuesCadence;
 use App\Http\Requests\Concerns\UploadRules;
+use App\Support\NigerianStates;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -30,7 +31,7 @@ class UpdateClubRequest extends FormRequest
         return [
             'name' => ['sometimes', 'required', 'string', 'max:255'],
             'address' => ['sometimes', 'required', 'string', 'max:500'],
-            'state' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'state' => ['sometimes', 'nullable', Rule::in(NigerianStates::ALL)],
             'chairman_name' => ['sometimes', 'required', 'string', 'max:255'],
             'logo' => ['sometimes', ...UploadRules::image()],
             'cac_document' => ['sometimes', ...UploadRules::document()],

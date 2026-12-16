@@ -6,6 +6,7 @@ namespace App\Http\Requests;
 
 use App\Enums\Zone;
 use App\Rules\NigerianPhone;
+use App\Support\NigerianStates;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -33,7 +34,7 @@ class UpdateCoordinatorRequest extends FormRequest
             'name' => ['sometimes', 'string', 'max:255'],
             'role' => ['sometimes', 'string', 'max:255'],
             'zone' => ['sometimes', Rule::in(Zone::values())],
-            'state' => ['nullable', 'string', 'max:100'],
+            'state' => ['nullable', Rule::in(NigerianStates::ALL)],
             'email' => ['sometimes', 'email', 'max:255'],
             'phone' => ['nullable', 'string', new NigerianPhone],
             'bio' => ['nullable', 'string', 'max:2000'],

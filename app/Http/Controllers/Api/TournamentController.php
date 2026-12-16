@@ -11,9 +11,11 @@ use App\Models\Player;
 use App\Models\Tournament;
 use App\Models\TournamentEvent;
 use App\Models\TournamentPayment;
+use App\Rules\NigerianPhone;
 use App\Services\AuditTrail;
 use App\Services\FileStorageService;
 use App\Services\TournamentService;
+use App\Support\NigerianStates;
 use App\Support\TournamentEventCatalog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -252,10 +254,10 @@ class TournamentController extends Controller
             'description' => ['nullable', 'string'],
             'organiser' => ['nullable', 'string', 'max:255'],
             'contact_email' => ['nullable', 'email'],
-            'contact_phone' => ['nullable', 'string', 'max:30'],
+            'contact_phone' => ['nullable', 'string', new NigerianPhone],
             'venue' => ['required', 'string', 'max:255'],
             'address' => ['nullable', 'string', 'max:255'],
-            'state' => ['nullable', 'string', 'max:100'],
+            'state' => ['nullable', Rule::in(NigerianStates::ALL)],
             'start_date' => ['required', 'date'],
             'end_date' => ['required', 'date', 'after_or_equal:start_date'],
             'registration_opens_at' => ['required', 'date', 'before:registration_closes_at'],

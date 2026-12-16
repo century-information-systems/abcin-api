@@ -15,9 +15,11 @@ use App\Models\ClubOfficial;
 use App\Services\ClubImportService;
 use App\Services\ClubService;
 use App\Services\FileStorageService;
+use App\Support\NigerianStates;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -118,7 +120,7 @@ class ClubController extends Controller
     {
         Gate::authorize('view', $club);
 
-        $data = $request->validate(['state' => ['required', 'string', 'max:100']]);
+        $data = $request->validate(['state' => ['required', Rule::in(NigerianStates::ALL)]]);
 
         return $this->ok(new ClubResource($this->clubService->completeProfile($club, $data['state'])), 'Club updated.');
     }

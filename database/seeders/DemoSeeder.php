@@ -91,7 +91,7 @@ class DemoSeeder extends Seeder
 
         // Abuja intentionally leaves dues off, to exercise "a club with dues
         // off charges its members nothing" in M7's player-dues flow.
-        Club::factory()->create(['name' => 'Abuja Shuttlers Club', 'state' => 'Abuja (FCT)']);
+        Club::factory()->create(['name' => 'Abuja Shuttlers Club', 'state' => 'Abuja Federal Capital Territory']);
         Club::factory()->pending()->create(['name' => 'Kano Smashers', 'state' => 'Kano']);
     }
 

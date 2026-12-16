@@ -25,7 +25,7 @@ class ClubFactory extends Factory
                 ->afterCreating(fn (User $user) => $user->assignRole(Role::Club->value)),
             'name' => fake()->city().' Badminton Club',
             'address' => fake()->streetAddress(),
-            'state' => fake()->randomElement(['Lagos', 'Abuja (FCT)', 'Kano', 'Rivers', 'Oyo', 'Kaduna']),
+            'state' => fake()->randomElement(['Lagos', 'Abuja Federal Capital Territory', 'Kano', 'Rivers', 'Oyo', 'Kaduna']),
             'chairman_name' => $chairman,
             'registration_date' => now()->toDateString(),
             'status' => ClubStatus::Active,

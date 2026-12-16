@@ -8,6 +8,7 @@ use App\Enums\OfficialRole;
 use App\Http\Requests\Concerns\UploadRules;
 use App\Models\Club;
 use App\Rules\NigerianPhone;
+use App\Support\NigerianStates;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Gate;
@@ -39,6 +40,23 @@ class RegisterExistingClubRequest extends FormRequest
         if ($this->filled('chairman_phone')) {
             $this->merge(['chairman_phone' => NigerianPhone::normalize((string) $this->input('chairman_phone'))]);
         }
+
+        // The officials' numbers need the same treatment as the chairman's —
+        // `new NigerianPhone` accepts the local `0`-prefixed form, so without
+        // this an official's phone is stored as `08012345678` while the
+        // chairman's on the same club is stored as `+2348012345678`. Same
+        // block as RegisterRequest::prepareForValidation().
+        if (is_array($this->input('officials'))) {
+            $officials = array_map(function (array $official) {
+                if (! empty($official['phone'])) {
+                    $official['phone'] = NigerianPhone::normalize((string) $official['phone']);
+                }
+
+                return $official;
+            }, $this->input('officials'));
+
+            $this->merge(['officials' => $officials]);
+        }
     }
 
     /**
@@ -49,7 +67,7 @@ class RegisterExistingClubRequest extends FormRequest
         return [
             'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')],
             'club_address' => ['required', 'string', 'max:500'],
-            'club_state' => ['nullable', 'string', 'max:100'],
+            'club_state' => ['nullable', Rule::in(NigerianStates::ALL)],
             'logo' => ['required', ...UploadRules::image()],
             'cac_document' => ['nullable', ...UploadRules::document()],
             'chairman_name' => ['required', 'string', 'max:255'],
