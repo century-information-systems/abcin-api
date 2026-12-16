@@ -13,6 +13,10 @@ use App\Models\Membership;
 use App\Models\Player;
 use App\Models\User;
 use App\Services\Concerns\EnforcesMembershipRules;
+use App\Services\TruztCube\NameMatcher;
+use App\Services\TruztCube\NinIdentity;
+use App\Services\TruztCube\NinLookupException;
+use App\Services\TruztCube\TruztCubeClient;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -29,6 +33,7 @@ class PlayerService
     public function __construct(
         private readonly FileStorageService $files,
         private readonly TransferWindowService $transferWindows,
+        private readonly TruztCubeClient $truztCube,
     ) {}
 
     /**
@@ -268,6 +273,11 @@ class PlayerService
      * simply can't be verified until then. Flips status to active and mints
      * the player code, once, on first verification.
      *
+     * When TruztCube is configured (it is off by default — see
+     * config/services.php), the NIN is checked against NIMC first and a
+     * mismatch blocks the whole thing. With it off this behaves exactly as it
+     * always did: a NIN on file is the only requirement.
+     *
      * @throws \InvalidArgumentException
      */
     public function verify(Player $player, User $verifier): Player
@@ -276,7 +286,15 @@ class PlayerService
             throw new \InvalidArgumentException('This player has no NIN on file yet — they must add one before they can be verified.');
         }
 
-        $verified = DB::transaction(function () use ($player, $verifier) {
+        $identity = $this->checkNin($player);
+
+        $verified = DB::transaction(function () use ($player, $verifier, $identity) {
+            if ($identity) {
+                $player->nin_verified_at = now();
+                $player->nin_verification_status = $identity->isMock ? 'sandbox' : 'verified';
+                $player->nin_verification_data = $identity->toAuditArray();
+            }
+
             $player->status = 'active';
             $player->verified_at = now();
             $player->verified_by = $verifier->id;
@@ -308,6 +326,67 @@ class PlayerService
         }
 
         return $verified;
+    }
+
+    /**
+     * Returns the NIMC identity when the lookup ran, or null when TruztCube
+     * is switched off (every existing deployment, and the whole test suite).
+     *
+     * A failed lookup and a name mismatch both stop verification, but they
+     * are recorded differently: `failed` means we never got an answer and the
+     * admin should try again, `mismatch` means we did and it was someone
+     * else, which is a decision for a human.
+     *
+     * A sandbox key is let through with a warning rather than treated as a
+     * mismatch — its fixture is always "JOHN JAMES DOE", so matching it would
+     * block every real player and look like a bug in this code.
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function checkNin(Player $player): ?NinIdentity
+    {
+        if (! $this->truztCube->isEnabled()) {
+            return null;
+        }
+
+        // Stable per player+NIN, so a double-clicked Verify is not billed twice.
+        $idempotencyKey = substr(hash('sha256', "abcin:player:{$player->id}:{$player->nin}"), 0, 40);
+
+        try {
+            $identity = $this->truztCube->lookupNin((string) $player->nin, $idempotencyKey);
+        } catch (NinLookupException $e) {
+            $player->forceFill([
+                'nin_verification_status' => 'failed',
+                'nin_verification_data' => ['reason' => $e->reason, 'at' => now()->toIso8601String()],
+            ])->save();
+
+            throw new \InvalidArgumentException($e->getMessage());
+        }
+
+        if ($identity->isMock) {
+            Log::warning(
+                "TruztCube returned its sandbox identity for player {$player->id} — ".
+                'the name check was skipped. Use a live key before trusting this.',
+            );
+
+            return $identity;
+        }
+
+        if (! NameMatcher::matches($player->name, $identity)) {
+            $player->forceFill([
+                'nin_verification_status' => 'mismatch',
+                'nin_verification_data' => $identity->toAuditArray(),
+            ])->save();
+
+            throw new \InvalidArgumentException(sprintf(
+                'This NIN belongs to %s, which does not match the name on this profile (%s). '.
+                'Correct whichever is wrong before verifying.',
+                $identity->fullName(),
+                $player->name,
+            ));
+        }
+
+        return $identity;
     }
 
     /** Suspending a player also blocks its account's login and revokes its tokens. */

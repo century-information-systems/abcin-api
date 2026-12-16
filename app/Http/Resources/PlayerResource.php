@@ -32,6 +32,10 @@ class PlayerResource extends JsonResource
             'status' => $this->status,
             'photo_url' => app(FileStorageService::class)->publicUrl($this->photo_path),
             'verified_at' => $this->verified_at?->toISOString(),
+            // The NIMC check behind verification. Status only — the biographic
+            // data it was based on stays server-side (see the migration).
+            'nin_verified_at' => $this->nin_verified_at?->toISOString(),
+            'nin_verification_status' => $this->nin_verification_status,
             'memberships' => MemberResource::collection($this->whenLoaded('memberships')),
             // The linked login account — set for every player once
             // PlayerImportService/createForUser links one. account_* mirror

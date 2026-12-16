@@ -47,4 +47,20 @@ return [
         'base_url' => env('PAYSTACK_PAYMENT_URL', 'https://api.paystack.co'),
     ],
 
+    /*
+     * TruztCube — NIMC NIN lookup behind PlayerService::verify().
+     *
+     * `enabled` is off by default on purpose. Lookups are billed per call
+     * (the response carries a `charged` figure), and a `sk_test_` key returns
+     * a fixed mock identity ("JOHN JAMES DOE") for every NIN, which would
+     * fail the name check for every real player. Turn it on only with a live
+     * key; see TruztCubeClient.
+     */
+    'truztcube' => [
+        'enabled' => (bool) env('TRUZTCUBE_ENABLED', false),
+        'base_url' => env('TRUZTCUBE_BASE_URL', 'https://api.truztcube.com/v1'),
+        'api_key' => env('TRUZTCUBE_API_KEY'),
+        'enterprise_id' => env('TRUZTCUBE_ENTERPRISE_ID'),
+    ],
+
 ];
