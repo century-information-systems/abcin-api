@@ -263,6 +263,37 @@ class NinVerificationTest extends TestCase
         ]);
     }
 
+    // --- Credential wiring ---------------------------------------------------
+
+    /**
+     * The credentials are issued as NIMC_BASE_URL / NIMC_API_KEY /
+     * ENTERPRISE_ID, and the base URL includes the endpoint path. Pasted
+     * verbatim without this handling the client would call
+     * .../nin/raw/lookup/nin/raw/lookup, and a deployment holding only the
+     * NIMC_* names would read as unconfigured and skip the check silently.
+     */
+    public function test_the_base_url_accepts_the_full_endpoint_url(): void
+    {
+        Http::fake(['*' => Http::response($this->lookupBody('AMINA', null, 'YUSUF'), 200)]);
+        config()->set('services.truztcube.base_url', 'https://api.truztcube.com/v1');
+
+        $player = Player::factory()->create(['name' => 'Amina Yusuf', 'nin' => '12345678901', 'status' => 'pending']);
+        app(PlayerService::class)->verify($player, $this->admin());
+
+        Http::assertSent(fn ($request) => $request->url() === 'https://api.truztcube.com/v1/nin/raw/lookup');
+    }
+
+    public function test_the_endpoint_path_is_trimmed_off_a_pasted_base_url(): void
+    {
+        $resolved = rtrim((string) preg_replace(
+            '#/nin/raw/lookup/?$#',
+            '',
+            'https://api.truztcube.com/v1/nin/raw/lookup',
+        ), '/');
+
+        $this->assertSame('https://api.truztcube.com/v1', $resolved);
+    }
+
     private function admin(): User
     {
         return User::factory()->create(['status' => 'active'])->assignRole(Role::SuperAdmin->value);

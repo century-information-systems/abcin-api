@@ -58,9 +58,21 @@ return [
      */
     'truztcube' => [
         'enabled' => (bool) env('TRUZTCUBE_ENABLED', false),
-        'base_url' => env('TRUZTCUBE_BASE_URL', 'https://api.truztcube.com/v1'),
-        'api_key' => env('TRUZTCUBE_API_KEY'),
-        'enterprise_id' => env('TRUZTCUBE_ENTERPRISE_ID'),
+        // NIMC_* are accepted as aliases because that is how the credentials
+        // are issued and how they are already set in some environments.
+        // Without the fallback a deployment holding only NIMC_API_KEY would
+        // read as "not configured" and silently skip the check entirely.
+        // The credentials are issued with the full endpoint URL, but the
+        // client appends `nin/raw/lookup` itself — pasted verbatim that
+        // would request .../nin/raw/lookup/nin/raw/lookup. Trim the endpoint
+        // back off so either the base or the full URL works here.
+        'base_url' => rtrim((string) preg_replace(
+            '#/nin/raw/lookup/?$#',
+            '',
+            (string) (env('TRUZTCUBE_BASE_URL') ?: env('NIMC_BASE_URL') ?: 'https://api.truztcube.com/v1'),
+        ), '/'),
+        'api_key' => env('TRUZTCUBE_API_KEY') ?: env('NIMC_API_KEY'),
+        'enterprise_id' => env('TRUZTCUBE_ENTERPRISE_ID') ?: env('ENTERPRISE_ID'),
     ],
 
 ];
