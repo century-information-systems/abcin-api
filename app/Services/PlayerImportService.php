@@ -258,6 +258,40 @@ class PlayerImportService
     }
 
     /**
+     * One-time catch-up for players imported before login-creation existed
+     * on this import path (the original roster seed predates it): every
+     * `Player` with a phone and no account gets one, exactly as a fresh
+     * import row would today.
+     *
+     * @return array{created: int, skipped: int}
+     */
+    public function backfillMissingLogins(): array
+    {
+        $created = 0;
+        $skipped = 0;
+
+        Player::whereNull('user_id')
+            ->whereNotNull('phone')
+            ->where('phone', '!=', '')
+            ->chunkById(200, function ($players) use (&$created, &$skipped) {
+                foreach ($players as $player) {
+                    $phone = $this->normalizePhone((string) $player->phone);
+
+                    if (! $phone) {
+                        $skipped++;
+
+                        continue;
+                    }
+
+                    $this->createLoginForImportedPlayer($player, $player->name, $phone);
+                    $created++;
+                }
+            });
+
+        return ['created' => $created, 'skipped' => $skipped];
+    }
+
+    /**
      * Uploaded players had no way to log in at all — this gives them one
      * immediately: the account's password starts out as their own phone
      * number (hashed), with `must_change_password` set so the first login

@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\MembershipStatus;
+use App\Enums\MembershipType;
 use App\Enums\Role;
 use App\Http\Controllers\Controller;
 use App\Models\EventEntry;
 use App\Models\GameResult;
 use App\Models\Membership;
-use App\Enums\MembershipStatus;
-use App\Enums\MembershipType;
 use App\Models\TournamentEvent;
 use App\Support\TournamentEventCatalog;
 use Illuminate\Http\JsonResponse;
@@ -37,8 +37,8 @@ class TournamentGameResultController extends Controller
                     $row[$side] = $entries->map(fn (EventEntry $entry) => $entry->player->name.($entry->partner ? ' / '.$entry->partner->name : ''))->all();
                     $row[$side.'_clubs'] = $entries->flatMap(fn (EventEntry $entry) => array_filter([$entry->player_id, $entry->partner_id]))
                         ->unique()->map(fn (int $id) => Membership::with('club')->where('player_id', $id)
-                            ->where('type', MembershipType::Primary->value)->where('status', MembershipStatus::Approved->value)
-                            ->first()?->club?->name ?? '—')->values()->all();
+                        ->where('type', MembershipType::Primary->value)->where('status', MembershipStatus::Approved->value)
+                        ->first()?->club?->name ?? '—')->values()->all();
                 }
             }
 

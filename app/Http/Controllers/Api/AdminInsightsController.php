@@ -16,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AdminInsightsController extends Controller
@@ -81,6 +82,7 @@ class AdminInsightsController extends Controller
     public function reports(Request $request, AdminReportService $reports): JsonResponse
     {
         $this->authorizeAdmin($request);
+
         return $this->ok($reports->summary($this->reportPeriod($request)));
     }
 
@@ -88,6 +90,7 @@ class AdminInsightsController extends Controller
     {
         $this->authorizeAdmin($request);
         abort_unless(in_array($kind, AdminReportExport::KINDS, true), 404);
+
         return $export->download($kind, $this->reportPeriod($request), $reports);
     }
 
@@ -101,10 +104,10 @@ class AdminInsightsController extends Controller
         ]);
 
         if (isset($data['from']) xor isset($data['to'])) {
-            throw \Illuminate\Validation\ValidationException::withMessages(['from' => 'Select both start and end dates.']);
+            throw ValidationException::withMessages(['from' => 'Select both start and end dates.']);
         }
         if ((int) isset($data['months']) + (int) isset($data['scope']) + (int) isset($data['from']) > 1) {
-            throw \Illuminate\Validation\ValidationException::withMessages(['period' => 'Select only one reporting period.']);
+            throw ValidationException::withMessages(['period' => 'Select only one reporting period.']);
         }
 
         return $data ?: ['months' => 6];

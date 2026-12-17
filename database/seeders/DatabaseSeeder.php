@@ -31,6 +31,7 @@ class DatabaseSeeder extends Seeder
         if (app()->environment(['local', 'staging'])) {
             $this->call(DemoSeeder::class);
             $this->call(TournamentSeeder::class);
+            $this->call(DemoTournamentFlyersSeeder::class);
         }
 
         $this->call(AbcinRosterSeeder::class);

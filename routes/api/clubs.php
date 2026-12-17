@@ -11,9 +11,13 @@ use Illuminate\Support\Facades\Route;
 // Access rules live in App\Policies\ClubPolicy.
 Route::middleware('auth:sanctum')->prefix('clubs')->group(function () {
     Route::get('/', [ClubController::class, 'index']);
+    Route::get('summary', [ClubController::class, 'summary']);
+    Route::get('export', [ClubController::class, 'export']);
     Route::post('import', [ClubController::class, 'import']);
     Route::get('{club}', [ClubController::class, 'show']);
     Route::patch('{club}', [ClubController::class, 'update']);
+    Route::delete('{club}', [ClubController::class, 'destroy']);
+    Route::patch('{club}/state', [ClubController::class, 'updateState']);
     Route::post('{club}/approve', [ClubController::class, 'approve']);
     Route::post('{club}/suspend', [ClubController::class, 'suspend']);
     Route::post('{club}/register-existing', [ClubController::class, 'registerExisting']);

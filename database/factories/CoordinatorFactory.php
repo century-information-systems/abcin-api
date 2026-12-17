@@ -18,7 +18,7 @@ class CoordinatorFactory extends Factory
             'name' => fake()->name(),
             'role' => fake()->randomElement(['Zonal Coordinator', 'State Representative']),
             'zone' => fake()->randomElement(['North Central', 'South West', 'South East', 'North West']),
-            'state' => fake()->randomElement(['Lagos', 'Abuja (FCT)', 'Kano', 'Rivers', 'Oyo', 'Kaduna']),
+            'state' => fake()->randomElement(['Lagos', 'Abuja Federal Capital Territory', 'Kano', 'Rivers', 'Oyo', 'Kaduna']),
             'email' => fake()->unique()->safeEmail(),
             'phone' => fake()->phoneNumber(),
             'bio' => fake()->sentence(),

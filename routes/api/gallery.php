@@ -13,6 +13,7 @@ Route::get('gallery', [GalleryController::class, 'index']);
 Route::middleware('auth:sanctum')->prefix('admin/gallery')->group(function () {
     Route::get('/', [GalleryController::class, 'adminIndex']);
     Route::post('/', [GalleryController::class, 'store']);
+    Route::post('batch', [GalleryController::class, 'storeBatch']);
     Route::patch('reorder', [GalleryController::class, 'reorder']);
     Route::post('{galleryImage}', [GalleryController::class, 'update']); // multipart _method=PATCH
     Route::patch('{galleryImage}', [GalleryController::class, 'update']);

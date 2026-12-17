@@ -22,6 +22,10 @@ class PaymentResource extends JsonResource
             'method' => $this->method->value,
             'status' => $this->status->value,
             'paystack_reference' => $this->paystack_reference,
+            // Which slot this payment occupies — 'once' for a registration,
+            // a year for a renewal/yearly dues, 'YYYY-MM'/'YYYY-Qn' for
+            // monthly/quarterly dues. The frontend formats this for display.
+            'period' => $this->slot_key,
             'club' => [
                 'id' => $this->club?->id,
                 'name' => $this->club?->name,
@@ -30,8 +34,11 @@ class PaymentResource extends JsonResource
                 'type' => $this->payable_type === Club::class ? 'club' : 'player',
                 'id' => $this->payable?->id,
                 'name' => $this->payable?->name,
+                'email' => $this->payable?->email,
+                'phone' => $this->payable?->phone,
             ],
             'has_certificate' => $this->certificate_path !== null,
+            'confirmed_by' => $this->confirmedBy?->name,
             'completed_at' => $this->completed_at?->toISOString(),
             'created_at' => $this->created_at?->toISOString(),
         ];

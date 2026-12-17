@@ -7,15 +7,23 @@ namespace App\Services;
 use App\Enums\MembershipStatus;
 use App\Enums\MembershipType;
 use App\Enums\Role;
+use App\Mail\PlayerVerifiedMail;
 use App\Models\Club;
 use App\Models\Membership;
 use App\Models\Player;
 use App\Models\User;
 use App\Services\Concerns\EnforcesMembershipRules;
+use App\Services\TruztCube\NameMatcher;
+use App\Services\TruztCube\NinIdentity;
+use App\Services\TruztCube\NinLookupException;
+use App\Services\TruztCube\TruztCubeClient;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
 class PlayerService
@@ -25,6 +33,7 @@ class PlayerService
     public function __construct(
         private readonly FileStorageService $files,
         private readonly TransferWindowService $transferWindows,
+        private readonly TruztCubeClient $truztCube,
     ) {}
 
     /**
@@ -151,6 +160,19 @@ class PlayerService
      */
     public function list(array $filters, User $user): LengthAwarePaginator
     {
+        return $this->filteredQuery($filters, $user)
+            ->latest('id')
+            ->paginate($filters['per_page'] ?? 15);
+    }
+
+    /**
+     * Shared by list(), summary() and exportRows() (same pattern as
+     * PaymentService::filteredQuery() / ClubService::filteredQuery()).
+     *
+     * @param  array{search?: string|null, status?: string|null, category?: string|null, club_id?: int|null, club_state?: string|null}  $filters
+     */
+    private function filteredQuery(array $filters, User $user): Builder
+    {
         return Player::query()
             ->when($filters['search'] ?? null, function ($query, string $search) {
                 $query->where(fn ($q) => $q
@@ -163,6 +185,11 @@ class PlayerService
                 'memberships',
                 fn ($q) => $q->where('club_id', $clubId)->where('status', '!=', MembershipStatus::Rejected),
             ))
+            ->when($filters['club_state'] ?? null, fn ($query, string $state) => $query->whereHas(
+                'memberships',
+                fn ($q) => $q->where('status', '!=', MembershipStatus::Rejected)
+                    ->whereHas('club', fn ($c) => $c->where('state', $state)),
+            ))
             // A Coordinator only ever sees players with a membership in its
             // own zone — mirrors ClubService::list()'s Coordinator scoping.
             ->when(
@@ -171,9 +198,38 @@ class PlayerService
                     'memberships.club',
                     fn ($q) => $q->whereIn('state', $user->coordinator?->zoneStates() ?? []),
                 ),
-            )
-            ->latest('id')
-            ->paginate($filters['per_page'] ?? 15);
+            );
+    }
+
+    /**
+     * KPI tiles for Players Management, honoring the same filters as list().
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array{total: int, active: int, pending: int, suspended: int}
+     */
+    public function summary(array $filters, User $user): array
+    {
+        $withStatus = fn (?string $status) => (clone $this->filteredQuery($filters, $user))
+            ->when($status, fn ($q) => $q->where('status', $status))
+            ->count();
+
+        return [
+            'total' => $withStatus(null),
+            'active' => $withStatus('active'),
+            'pending' => $withStatus('pending'),
+            'suspended' => $withStatus('suspended'),
+        ];
+    }
+
+    /**
+     * The same filtered rows as list(), unpaginated, for a CSV export.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return Collection<int, Player>
+     */
+    public function exportRows(array $filters, User $user): Collection
+    {
+        return $this->filteredQuery($filters, $user)->with('memberships.club')->latest('id')->get();
     }
 
     /**
@@ -217,6 +273,11 @@ class PlayerService
      * simply can't be verified until then. Flips status to active and mints
      * the player code, once, on first verification.
      *
+     * When TruztCube is configured (it is off by default — see
+     * config/services.php), the NIN is checked against NIMC first and a
+     * mismatch blocks the whole thing. With it off this behaves exactly as it
+     * always did: a NIN on file is the only requirement.
+     *
      * @throws \InvalidArgumentException
      */
     public function verify(Player $player, User $verifier): Player
@@ -225,7 +286,15 @@ class PlayerService
             throw new \InvalidArgumentException('This player has no NIN on file yet — they must add one before they can be verified.');
         }
 
-        return DB::transaction(function () use ($player, $verifier) {
+        $identity = $this->checkNin($player);
+
+        $verified = DB::transaction(function () use ($player, $verifier, $identity) {
+            if ($identity) {
+                $player->nin_verified_at = now();
+                $player->nin_verification_status = $identity->isMock ? 'sandbox' : 'verified';
+                $player->nin_verification_data = $identity->toAuditArray();
+            }
+
             $player->status = 'active';
             $player->verified_at = now();
             $player->verified_by = $verifier->id;
@@ -244,6 +313,80 @@ class PlayerService
 
             return $player->fresh();
         });
+
+        // Outside the transaction, failures swallowed: a verified player stays
+        // verified even if the mail can't be queued. An imported player often
+        // has no email, which is not an error.
+        if ($email = $verified->email ?? $verified->user?->email) {
+            try {
+                Mail::to($email)->queue(new PlayerVerifiedMail($verified));
+            } catch (\Throwable $e) {
+                Log::warning("Player verification email not queued for player {$verified->id}: {$e->getMessage()}");
+            }
+        }
+
+        return $verified;
+    }
+
+    /**
+     * Returns the NIMC identity when the lookup ran, or null when TruztCube
+     * is switched off (every existing deployment, and the whole test suite).
+     *
+     * A failed lookup and a name mismatch both stop verification, but they
+     * are recorded differently: `failed` means we never got an answer and the
+     * admin should try again, `mismatch` means we did and it was someone
+     * else, which is a decision for a human.
+     *
+     * A sandbox key is let through with a warning rather than treated as a
+     * mismatch — its fixture is always "JOHN JAMES DOE", so matching it would
+     * block every real player and look like a bug in this code.
+     *
+     * @throws \InvalidArgumentException
+     */
+    private function checkNin(Player $player): ?NinIdentity
+    {
+        if (! $this->truztCube->isEnabled()) {
+            return null;
+        }
+
+        // Stable per player+NIN, so a double-clicked Verify is not billed twice.
+        $idempotencyKey = substr(hash('sha256', "abcin:player:{$player->id}:{$player->nin}"), 0, 40);
+
+        try {
+            $identity = $this->truztCube->lookupNin((string) $player->nin, $idempotencyKey);
+        } catch (NinLookupException $e) {
+            $player->forceFill([
+                'nin_verification_status' => 'failed',
+                'nin_verification_data' => ['reason' => $e->reason, 'at' => now()->toIso8601String()],
+            ])->save();
+
+            throw new \InvalidArgumentException($e->getMessage());
+        }
+
+        if ($identity->isMock) {
+            Log::warning(
+                "TruztCube returned its sandbox identity for player {$player->id} — ".
+                'the name check was skipped. Use a live key before trusting this.',
+            );
+
+            return $identity;
+        }
+
+        if (! NameMatcher::matches($player->name, $identity)) {
+            $player->forceFill([
+                'nin_verification_status' => 'mismatch',
+                'nin_verification_data' => $identity->toAuditArray(),
+            ])->save();
+
+            throw new \InvalidArgumentException(sprintf(
+                'This NIN belongs to %s, which does not match the name on this profile (%s). '.
+                'Correct whichever is wrong before verifying.',
+                $identity->fullName(),
+                $player->name,
+            ));
+        }
+
+        return $identity;
     }
 
     /** Suspending a player also blocks its account's login and revokes its tokens. */

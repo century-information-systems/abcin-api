@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Models\GalleryImage;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -74,6 +75,46 @@ class GalleryService
         Log::info("Gallery image added: {$image->id}");
 
         return $image;
+    }
+
+    /**
+     * Upload several photos in one request, sharing the same metadata. When no
+     * alt text is supplied each photo derives one from its own file name.
+     *
+     * @param  list<UploadedFile>  $images
+     * @param  array{alt?: string|null, caption?: string|null, event?: string|null, year?: int|null, collection: string}  $data
+     * @return Collection<int, GalleryImage>
+     */
+    public function createMany(array $images, array $data): Collection
+    {
+        $sharedAlt = trim((string) ($data['alt'] ?? ''));
+        $total = count($images);
+
+        return DB::transaction(function () use ($images, $data, $sharedAlt, $total): Collection {
+            $created = new Collection;
+
+            foreach (array_values($images) as $index => $image) {
+                $alt = $sharedAlt !== ''
+                    ? ($total > 1 ? "{$sharedAlt} (".($index + 1).')' : $sharedAlt)
+                    : self::altFromFilename($image->getClientOriginalName());
+
+                $created->push($this->create(array_merge($data, [
+                    'image' => $image,
+                    'alt' => mb_substr($alt, 0, 255),
+                ])));
+            }
+
+            return $created;
+        });
+    }
+
+    /** Human-readable alt text fallback derived from an uploaded file name. */
+    public static function altFromFilename(string $name): string
+    {
+        $base = (string) preg_replace('/[-_]+/', ' ', pathinfo($name, PATHINFO_FILENAME));
+        $base = trim((string) preg_replace('/\s+/', ' ', $base));
+
+        return $base !== '' ? ucfirst($base) : 'ABCIN gallery photo';
     }
 
     /**

@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ReorderGalleryImagesRequest;
+use App\Http\Requests\StoreGalleryBatchRequest;
 use App\Http\Requests\StoreGalleryImageRequest;
 use App\Http\Requests\UpdateGalleryImageRequest;
 use App\Http\Resources\GalleryImageResource;
@@ -57,6 +58,23 @@ class GalleryController extends Controller
         return $this->created(
             new GalleryImageResource($this->gallery->create($request->validated())),
             'Photo uploaded.',
+        );
+    }
+
+    /** POST /admin/gallery/batch (multipart) — several photos in one request. */
+    public function storeBatch(StoreGalleryBatchRequest $request): JsonResponse
+    {
+        Gate::authorize('manage', GalleryImage::class);
+
+        $data = $request->validated();
+        $images = $data['images'];
+        unset($data['images']);
+
+        $created = $this->gallery->createMany($images, $data);
+
+        return $this->created(
+            GalleryImageResource::collection($created),
+            $created->count() === 1 ? 'Photo uploaded.' : $created->count().' photos uploaded.',
         );
     }
 

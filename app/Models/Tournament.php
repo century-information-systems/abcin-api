@@ -33,4 +33,10 @@ class Tournament extends Model
     {
         return $this->hasMany(TournamentEvent::class);
     }
+
+    /** Champions, best first. Only position 1 is captured today. */
+    public function winners(): HasMany
+    {
+        return $this->hasMany(TournamentWinner::class)->orderBy('position')->orderBy('sort_order');
+    }
 }

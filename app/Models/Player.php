@@ -39,6 +39,9 @@ class Player extends Model
         'photo_path',
         'verified_at',
         'verified_by',
+        'nin_verified_at',
+        'nin_verification_status',
+        'nin_verification_data',
     ];
 
     protected function casts(): array
@@ -47,6 +50,8 @@ class Player extends Model
             'date_of_birth' => 'date',
             'category' => PlayerCategory::class,
             'verified_at' => 'datetime',
+            'nin_verified_at' => 'datetime',
+            'nin_verification_data' => 'array',
         ];
     }
 

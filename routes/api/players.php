@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Route;
 // Access rules live in App\Policies\PlayerPolicy.
 Route::middleware('auth:sanctum')->prefix('players')->group(function () {
     Route::get('/', [PlayerController::class, 'index']);
+    Route::get('summary', [PlayerController::class, 'summary']);
+    Route::get('export', [PlayerController::class, 'export']);
     Route::post('import/preview', [PlayerController::class, 'previewImport']);
     Route::post('import', [PlayerController::class, 'import']);
     Route::get('{player}', [PlayerController::class, 'show']);

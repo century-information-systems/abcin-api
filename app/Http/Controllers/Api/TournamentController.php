@@ -11,9 +11,11 @@ use App\Models\Player;
 use App\Models\Tournament;
 use App\Models\TournamentEvent;
 use App\Models\TournamentPayment;
+use App\Rules\NigerianPhone;
 use App\Services\AuditTrail;
 use App\Services\FileStorageService;
 use App\Services\TournamentService;
+use App\Support\NigerianStates;
 use App\Support\TournamentEventCatalog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -32,12 +34,12 @@ class TournamentController extends Controller
 
     public function index(): JsonResponse
     {
-        return $this->ok(Tournament::with('events')->whereIn('status', ['published', 'completed'])->orderBy('start_date')->get()->toArray());
+        return $this->ok(Tournament::with(['events', 'winners'])->whereIn('status', ['published', 'completed'])->orderBy('start_date')->get()->toArray());
     }
 
     public function show(string $identifier): JsonResponse
     {
-        $tournament = Tournament::with('events')->where('slug', $identifier)->orWhere('id', $identifier)->firstOrFail();
+        $tournament = Tournament::with(['events', 'winners'])->where('slug', $identifier)->orWhere('id', $identifier)->firstOrFail();
         abort_unless(in_array($tournament->status, ['published', 'completed'], true), 404);
 
         return $this->ok($tournament->toArray());
@@ -47,14 +49,14 @@ class TournamentController extends Controller
     {
         Gate::authorize('viewAny', Tournament::class);
 
-        return $this->ok(Tournament::with('events')->latest()->get()->toArray());
+        return $this->ok(Tournament::with(['events', 'winners'])->latest()->get()->toArray());
     }
 
     public function manageShow(Tournament $tournament): JsonResponse
     {
         Gate::authorize('view', $tournament);
 
-        return $this->ok($tournament->load('events')->toArray());
+        return $this->ok($tournament->load(['events', 'winners'])->toArray());
     }
 
     public function store(Request $request): JsonResponse
@@ -92,7 +94,7 @@ class TournamentController extends Controller
             $this->auditAction($tournament, 'tournament.published', $request->user()->id);
         });
 
-        return $this->ok($tournament->load('events')->toArray());
+        return $this->ok($tournament->load(['events', 'winners'])->toArray());
     }
 
     public function closeRegistration(Request $request, Tournament $tournament): JsonResponse
@@ -109,27 +111,40 @@ class TournamentController extends Controller
             $this->auditAction($tournament, 'registration.closed', $request->user()->id);
         });
 
-        return $this->ok($tournament->load('events')->toArray());
+        return $this->ok($tournament->load(['events', 'winners'])->toArray());
     }
 
     public function complete(Request $request, Tournament $tournament): JsonResponse
     {
         Gate::authorize('update', $tournament);
-        if ($tournament->status !== 'published' || ! $tournament->registration_closed_at) {
-            return $this->error('Close registration before completing the tournament.', 422);
-        }
-        foreach ($tournament->events as $event) {
-            $bracket = Bracket::where('tournament_event_id', $event->id)->first();
-            if (! $bracket || $bracket->status !== 'published' || $bracket->matches()->whereNull('winner_entry_id')->exists()) {
-                return $this->error('Publish and finish every event draw first.', 422);
+
+        // A tournament nobody entered through this system is one being
+        // recorded after the fact — a past championship going into the
+        // archive. There is no registration to close and no draw to finish,
+        // so the checks below would make it impossible to complete and
+        // therefore impossible to attach its winners to. Everything that did
+        // run here is still held to the full bar.
+        $hasEntries = $tournament->events()->whereHas('entries')->exists();
+
+        if ($hasEntries) {
+            if ($tournament->status !== 'published' || ! $tournament->registration_closed_at) {
+                return $this->error('Close registration before completing the tournament.', 422);
             }
+            foreach ($tournament->events as $event) {
+                $bracket = Bracket::where('tournament_event_id', $event->id)->first();
+                if (! $bracket || $bracket->status !== 'published' || $bracket->matches()->whereNull('winner_entry_id')->exists()) {
+                    return $this->error('Publish and finish every event draw first.', 422);
+                }
+            }
+        } elseif ($tournament->status === 'draft') {
+            return $this->error('Publish the tournament before completing it.', 422);
         }
         DB::transaction(function () use ($tournament, $request) {
             $tournament->update(['status' => 'completed']);
             $this->auditAction($tournament, 'tournament.completed', $request->user()->id);
         });
 
-        return $this->ok($tournament->load('events')->toArray());
+        return $this->ok($tournament->load(['events', 'winners'])->toArray());
     }
 
     public function audit(Tournament $tournament): JsonResponse
@@ -153,7 +168,7 @@ class TournamentController extends Controller
         }
         $tournament->save();
 
-        return $this->ok($tournament->load('events')->toArray());
+        return $this->ok($tournament->load(['events', 'winners'])->toArray());
     }
 
     public function enter(Request $request, TournamentEvent $event): JsonResponse
@@ -258,13 +273,14 @@ class TournamentController extends Controller
 
         return $request->validate([
             'name' => ['required', 'string', 'min:3', 'max:255'],
+            'scope' => ['sometimes', Rule::in(['local', 'international'])],
             'description' => ['nullable', 'string'],
             'organiser' => ['nullable', 'string', 'max:255'],
             'contact_email' => ['nullable', 'email'],
-            'contact_phone' => ['nullable', 'string', 'max:30'],
+            'contact_phone' => ['nullable', 'string', new NigerianPhone],
             'venue' => ['required', 'string', 'max:255'],
             'address' => ['nullable', 'string', 'max:255'],
-            'state' => ['nullable', 'string', 'max:100'],
+            'state' => ['nullable', Rule::in(NigerianStates::ALL)],
             'start_date' => ['required', 'date'],
             'end_date' => ['required', 'date', 'after_or_equal:start_date'],
             'registration_opens_at' => ['required', 'date', 'before:registration_closes_at'],

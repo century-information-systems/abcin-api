@@ -68,6 +68,12 @@ class ClubPolicy
         return $user->hasRole(Role::SuperAdmin->value);
     }
 
+    /** Delete a club and its login account — Super Admin only. */
+    public function delete(User $user, Club $club): bool
+    {
+        return $user->hasRole(Role::SuperAdmin->value);
+    }
+
     /** Edit / remove members — same CR-8 good-standing gate as update(). */
     public function manageMembers(User $user, Club $club): bool
     {

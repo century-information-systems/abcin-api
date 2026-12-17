@@ -10,6 +10,7 @@ use App\Models\Membership;
 use App\Models\Payment;
 use App\Models\Player;
 use App\Models\User;
+use App\Services\PlayerImportService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -53,7 +54,10 @@ class PlayerImportTest extends TestCase
 
     public function test_an_unpaid_clubs_import_is_blocked_the_same_as_a_single_add(): void
     {
-        $club = Club::factory()->create();
+        // Past its one-month grace period without a registration payment.
+        $club = Club::factory()->create([
+            'registration_date' => now()->subMonths(2)->toDateString(),
+        ]);
         Sanctum::actingAs($club->user);
 
         $response = $this->post("/api/v1/clubs/{$club->id}/members/import", ['file' => $this->csv([
@@ -134,6 +138,35 @@ class PlayerImportTest extends TestCase
         $this->post("/api/v1/clubs/{$club->id}/members/import", ['file' => $this->csv([$row])])->assertOk();
 
         $this->assertSame(1, User::where('phone', '08011112222')->count());
+    }
+
+    public function test_backfill_creates_a_login_for_players_imported_before_logins_existed(): void
+    {
+        $withPhoneNoAccount = Player::factory()->create(['phone' => '08022223333', 'user_id' => null]);
+        $existingUser = User::factory()->create(['phone' => '08033334444']);
+        $alreadyHasAccount = Player::factory()->create(['phone' => '08033334444', 'user_id' => $existingUser->id]);
+        $noPhone = Player::factory()->create(['phone' => null, 'user_id' => null]);
+        // Passes the "has a phone" filter but normalizes to nothing usable.
+        $unusablePhone = Player::factory()->create(['phone' => 'n/a', 'user_id' => null]);
+
+        $report = app(PlayerImportService::class)->backfillMissingLogins();
+
+        $this->assertSame(1, $report['created']);
+        $this->assertSame(1, $report['skipped']);
+
+        $withPhoneNoAccount->refresh();
+        $this->assertNotNull($withPhoneNoAccount->user_id);
+        $user = User::find($withPhoneNoAccount->user_id);
+        $this->assertTrue($user->must_change_password);
+        $this->assertTrue(Hash::check('08022223333', $user->password));
+
+        $noPhone->refresh();
+        $this->assertNull($noPhone->user_id);
+
+        $unusablePhone->refresh();
+        $this->assertNull($unusablePhone->user_id);
+
+        $this->assertNotNull($alreadyHasAccount->user_id);
     }
 
     public function test_reimporting_the_same_rows_is_idempotent_and_only_reports_matches(): void

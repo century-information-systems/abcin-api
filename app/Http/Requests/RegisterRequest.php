@@ -8,6 +8,7 @@ use App\Enums\OfficialRole;
 use App\Enums\PlayerCategory;
 use App\Http\Requests\Concerns\UploadRules;
 use App\Rules\NigerianPhone;
+use App\Support\NigerianStates;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -78,7 +79,7 @@ class RegisterRequest extends FormRequest
             // is admin-only — see RegisterExistingClubRequest — not offered here.
             'club_name' => ['required_if:type,club', 'nullable', 'string', 'max:255'],
             'club_address' => ['required_if:type,club', 'nullable', 'string', 'max:500'],
-            'club_state' => ['nullable', 'string', 'max:100'],
+            'club_state' => ['nullable', Rule::in(NigerianStates::ALL)],
             'logo' => ['required_if:type,club', ...UploadRules::image()],
             // CAC is optional — some clubs register before incorporating.
             'cac_document' => ['nullable', ...UploadRules::document()],

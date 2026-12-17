@@ -56,4 +56,22 @@ class NigerianPhone implements ValidationRule
 
         return $digits;
     }
+
+    /**
+     * The reverse of normalize() — `+2348012345678` → `08012345678`. Used
+     * where a phone doubles as a password (see
+     * PlayerImportService::createLoginForImportedPlayer and
+     * ClubService::registerExisting): the stored login phone is always the
+     * `+234` form, but a person naturally types their own number in the
+     * local `0`-prefixed form, so the password must be hashed in that same
+     * form or it will never match what they type.
+     */
+    public static function toLocal(string $value): string
+    {
+        if (preg_match('/^\+234(\d{10})$/', $value, $matches)) {
+            return '0'.$matches[1];
+        }
+
+        return $value;
+    }
 }

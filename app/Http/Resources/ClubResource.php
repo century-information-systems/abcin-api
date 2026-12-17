@@ -44,6 +44,12 @@ class ClubResource extends JsonResource
             // "Register" instead of the usual View/Suspend actions.
             'is_claimed' => $this->user_id !== null,
             'registration_fee_paid' => app(PaymentService::class)->hasPaidRegistration($this->resource),
+            'registration_fee_due_at' => app(PaymentService::class)->registrationFeeDueDate($this->resource)?->toDateString(),
+            // Clubs get one calendar month before their first fee is due;
+            // these two fields let the dashboard avoid a pay-now prompt
+            // during that grace window.
+            'fee_grace_ends_at' => app(PaymentService::class)->feeGraceEndsAt($this->resource)?->toDateString(),
+            'fee_grace_active' => app(PaymentService::class)->isWithinFeeGracePeriod($this->resource),
             'renewal_due_at' => app(PaymentService::class)->renewalDueDate($this->resource)?->toDateString(),
             // CR-8 — an overdue club is read-only everywhere except paying
             // and viewing; `standing_reason` drives the UI's explanation.

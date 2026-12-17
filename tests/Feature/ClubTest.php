@@ -64,11 +64,10 @@ class ClubTest extends TestCase
         $imported = Club::factory()->create(['name' => 'Gombe Badminton Club', 'user_id' => null, 'is_existing' => true]);
         Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
 
+        // Entered in local form, as an admin typing it off a paper form would.
         $response = $this->post("/api/v1/clubs/{$imported->id}/register-existing", [
             'email' => 'gombe@example.com',
-            'phone' => '+2348033333333',
-            'password' => 'password1',
-            'password_confirmation' => 'password1',
+            'chairman_phone' => '08033333333',
             'club_address' => '1 Stadium Road, Gombe',
             'club_state' => 'Gombe',
             'logo' => UploadedFile::fake()->image('logo.png', 200, 200),
@@ -79,8 +78,15 @@ class ClubTest extends TestCase
         $imported->refresh();
         $this->assertNotNull($imported->user_id);
         $this->assertSame('active', $imported->user->status);
-        $this->assertTrue(Hash::check('password1', $imported->user->password));
+        $this->assertSame('+2348033333333', $imported->user->phone);
+        $this->assertTrue($imported->user->must_change_password);
+        // Password is the local form — what the chairman actually types,
+        // not the +234 form the phone is stored in.
+        $this->assertTrue(Hash::check('08033333333', $imported->user->password));
         $this->assertDatabaseHas('club_officials', ['club_id' => $imported->id, 'role' => 'chairman', 'name' => 'Musa Ali']);
+
+        $this->postJson('/api/v1/auth/login', ['identifier' => '08033333333', 'password' => '08033333333'])
+            ->assertOk();
     }
 
     public function test_a_club_or_player_cannot_register_an_existing_club_on_its_behalf(): void
@@ -89,8 +95,7 @@ class ClubTest extends TestCase
         Sanctum::actingAs($this->userWithRole(Role::Club));
 
         $this->postJson("/api/v1/clubs/{$imported->id}/register-existing", [
-            'email' => 'x@example.com', 'phone' => '+2348033333333',
-            'password' => 'password1', 'password_confirmation' => 'password1',
+            'email' => 'x@example.com', 'chairman_phone' => '+2348033333333',
             'club_address' => 'Somewhere', 'chairman_name' => 'Someone',
             'logo' => UploadedFile::fake()->image('logo.png'),
         ])->assertStatus(403);
@@ -102,11 +107,23 @@ class ClubTest extends TestCase
         Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
 
         $this->postJson("/api/v1/clubs/{$claimed->id}/register-existing", [
-            'email' => 'x@example.com', 'phone' => '+2348033333333',
-            'password' => 'password1', 'password_confirmation' => 'password1',
+            'email' => 'x@example.com', 'chairman_phone' => '+2348033333333',
             'club_address' => 'Somewhere', 'chairman_name' => 'Someone',
             'logo' => UploadedFile::fake()->image('logo.png'),
         ])->assertStatus(422);
+    }
+
+    public function test_registering_an_existing_club_on_its_behalf_requires_a_chairman_phone_not_already_in_use(): void
+    {
+        User::factory()->create(['phone' => '+2348033333333']);
+        $imported = Club::factory()->create(['user_id' => null, 'is_existing' => true]);
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $this->postJson("/api/v1/clubs/{$imported->id}/register-existing", [
+            'chairman_phone' => '+2348033333333',
+            'club_address' => 'Somewhere', 'chairman_name' => 'Someone',
+            'logo' => UploadedFile::fake()->image('logo.png'),
+        ])->assertStatus(422)->assertJsonValidationErrors(['chairman_phone']);
     }
 
     /**
@@ -376,6 +393,51 @@ class ClubTest extends TestCase
 
         $this->postJson("/api/v1/clubs/{$club->id}/approve")->assertOk()->assertJsonPath('data.status', 'active');
         $this->postJson('/api/v1/auth/login', ['identifier' => 'club@example.com', 'password' => 'password1'])->assertOk();
+    }
+
+    public function test_a_super_admin_can_delete_a_club_and_its_login_and_files(): void
+    {
+        $club = Club::factory()->create();
+        $owner = $club->user;
+        $owner->createToken('test');
+        $club->update([
+            'logo_path' => UploadedFile::fake()->image('logo.png')->store("clubs/{$club->id}", 'public'),
+        ]);
+        $player = Player::factory()->create();
+        $membership = Membership::factory()->for($player)->for($club)->create();
+        $payment = Payment::factory()->registration()->create([
+            'payable_type' => Club::class, 'payable_id' => $club->id, 'club_id' => $club->id,
+        ]);
+        Sanctum::actingAs($this->userWithRole(Role::SuperAdmin));
+
+        $this->deleteJson("/api/v1/clubs/{$club->id}")
+            ->assertOk()
+            ->assertJsonPath('message', 'Club deleted.');
+
+        $this->assertDatabaseMissing('clubs', ['id' => $club->id]);
+        $this->assertDatabaseMissing('users', ['id' => $owner->id]);
+        $this->assertDatabaseMissing('personal_access_tokens', ['tokenable_id' => $owner->id]);
+        $this->assertDatabaseMissing('club_officials', ['club_id' => $club->id]);
+        $this->assertDatabaseMissing('memberships', ['id' => $membership->id]);
+        $this->assertDatabaseMissing('payments', ['id' => $payment->id]);
+        $this->assertSame([], Storage::disk('public')->allFiles("clubs/{$club->id}"));
+    }
+
+    public function test_only_a_super_admin_can_delete_a_club(): void
+    {
+        $club = Club::factory()->create();
+
+        Sanctum::actingAs($club->user);
+        $this->deleteJson("/api/v1/clubs/{$club->id}")->assertForbidden();
+
+        Sanctum::actingAs($this->userWithRole(Role::Secretary));
+        $this->deleteJson("/api/v1/clubs/{$club->id}")->assertForbidden();
+
+        Sanctum::actingAs($this->userWithRole(Role::Player));
+        $this->deleteJson("/api/v1/clubs/{$club->id}")->assertForbidden();
+
+        $this->assertDatabaseHas('clubs', ['id' => $club->id]);
+        $this->assertDatabaseHas('users', ['id' => $club->user_id]);
     }
 
     // --- Members ----------------------------------------------------------

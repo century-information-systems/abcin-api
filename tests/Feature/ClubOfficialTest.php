@@ -60,7 +60,10 @@ class ClubOfficialTest extends TestCase
 
     public function test_an_overdue_club_cannot_manage_its_excos(): void
     {
-        $club = Club::factory()->create(); // unpaid registration
+        // Past its one-month grace period without paying the registration fee.
+        $club = Club::factory()->create([
+            'registration_date' => now()->subMonths(2)->toDateString(),
+        ]);
         Sanctum::actingAs($club->user);
 
         $this->postJson("/api/v1/clubs/{$club->id}/officials", ['name' => 'X', 'role' => 'secretary'])

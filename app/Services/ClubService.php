@@ -10,18 +10,23 @@ use App\Enums\MembershipType;
 use App\Enums\OfficialRole;
 use App\Enums\PaymentStatus;
 use App\Enums\Role;
+use App\Mail\ClubApprovedMail;
 use App\Models\Club;
 use App\Models\ClubOfficial;
 use App\Models\Membership;
 use App\Models\Payment;
 use App\Models\Player;
 use App\Models\User;
+use App\Rules\NigerianPhone;
 use App\Services\Concerns\EnforcesMembershipRules;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 
 class ClubService
@@ -132,6 +137,11 @@ class ClubService
      * existing_club_id branch so the club gets exactly the same
      * logo/CAC/officials handling as a self-service claim.
      *
+     * The login is the chairman's own phone number, the same contact
+     * already being recorded for them — password starts out as that same
+     * phone number (hashed) and `must_change_password` forces a real one on
+     * first sign-in, same pattern as an imported player's account.
+     *
      * @param  array<string, mixed>  $data  validated RegisterExistingClubRequest data
      */
     public function registerExisting(Club $club, array $data): Club
@@ -144,10 +154,14 @@ class ClubService
             return DB::transaction(function () use ($club, $data) {
                 $user = User::create([
                     'name' => $data['chairman_name'],
-                    'email' => $data['email'],
-                    'phone' => $data['phone'],
-                    'password' => Hash::make($data['password']),
+                    'email' => $data['email'] ?? null,
+                    'phone' => $data['chairman_phone'],
+                    // Hashed in local 0-prefixed form, not the stored +234
+                    // login form — that's the form a person actually types
+                    // when told "your password is your phone number".
+                    'password' => Hash::make(NigerianPhone::toLocal($data['chairman_phone'])),
                     'status' => 'active',
+                    'must_change_password' => true,
                 ]);
                 $user->assignRole(Role::Club->value);
 
@@ -178,11 +192,13 @@ class ClubService
     }
 
     /**
-     * Super Admin / Secretary listing.
+     * Shared by list(), summary() and exportRows() so the three views can
+     * never disagree about which rows they represent (same pattern as
+     * PaymentService::filteredQuery()).
      *
-     * @param  array{search?: string|null, status?: string|null, per_page?: int|null}  $filters
+     * @param  array{search?: string|null, status?: string|null, state?: string|null, is_existing?: bool|string|null}  $filters
      */
-    public function list(array $filters, User $user): LengthAwarePaginator
+    private function filteredQuery(array $filters, User $user): Builder
     {
         return Club::query()
             ->withCount(['memberships as members_count' => fn ($q) => $q->where('status', '!=', MembershipStatus::Rejected)])
@@ -192,6 +208,7 @@ class ClubService
                     ->orWhere('club_code', 'like', "%{$search}%"));
             })
             ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
+            ->when($filters['state'] ?? null, fn ($query, string $state) => $query->where('state', $state))
             ->when(
                 array_key_exists('is_existing', $filters) && $filters['is_existing'] !== null,
                 fn ($query) => $query->where('is_existing', filter_var($filters['is_existing'], FILTER_VALIDATE_BOOLEAN)),
@@ -202,14 +219,74 @@ class ClubService
             ->when(
                 $user->hasRole(Role::Coordinator->value),
                 fn ($query) => $query->whereIn('state', $user->coordinator?->zoneStates() ?? []),
-            )
+            );
+    }
+
+    /**
+     * Super Admin / Secretary listing.
+     *
+     * @param  array{search?: string|null, status?: string|null, state?: string|null, per_page?: int|null}  $filters
+     */
+    public function list(array $filters, User $user): LengthAwarePaginator
+    {
+        return $this->filteredQuery($filters, $user)
             ->latest('id')
             ->paginate($filters['per_page'] ?? 15);
     }
 
     /**
+     * KPI tiles for Clubs Management, honoring the same filters as list()
+     * so "pending clubs" reflects whatever's currently filtered/searched.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array{total: int, active: int, pending: int, suspended: int, missing_state: int}
+     */
+    public function summary(array $filters, User $user): array
+    {
+        $withStatus = fn (?string $status) => (clone $this->filteredQuery($filters, $user))
+            ->when($status, fn ($q) => $q->where('status', $status))
+            ->count();
+
+        return [
+            'total' => $withStatus(null),
+            'active' => $withStatus(ClubStatus::Active->value),
+            'pending' => $withStatus(ClubStatus::Pending->value),
+            'suspended' => $withStatus(ClubStatus::Suspended->value),
+            'missing_state' => (clone $this->filteredQuery($filters, $user))->whereNull('state')->count(),
+        ];
+    }
+
+    /**
+     * The same filtered rows as list(), unpaginated, for a CSV export.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return Collection<int, Club>
+     */
+    public function exportRows(array $filters, User $user): Collection
+    {
+        return $this->filteredQuery($filters, $user)->latest('id')->get();
+    }
+
+    /**
      * @param  array<string, mixed>  $data  validated UpdateClubRequest data
      */
+    /**
+     * Confirms an imported club's state — basic directory data, not a
+     * privileged edit, so this is allowed even while the club is read-only
+     * (ClubPolicy::update's good-standing gate would otherwise block it: an
+     * imported club owes its renewal the moment it's created — see
+     * PaymentService::renewalDueDate — so it would be read-only on literally
+     * every first login, and could never get past the onboarding prompt).
+     */
+    public function completeProfile(Club $club, string $state): Club
+    {
+        $club->update(['state' => $state]);
+
+        Log::info("Club profile completed: {$club->id}, state set to {$state}");
+
+        return $club->fresh();
+    }
+
     public function update(Club $club, array $data): Club
     {
         $newFiles = [];
@@ -273,12 +350,17 @@ class ClubService
     {
         // Only gate first-time activation — this method also reinstates an
         // already-registered club from `suspended`, which doesn't owe the
-        // registration fee again.
-        if ($club->status === ClubStatus::Pending && ! $this->paymentService->hasPaidRegistration($club)) {
+        // registration fee again. A brand-new club gets one month of grace
+        // before the fee is due, so approval during that window is allowed.
+        if (
+            $club->status === ClubStatus::Pending
+            && ! $this->paymentService->hasPaidRegistration($club)
+            && ! $this->paymentService->isWithinFeeGracePeriod($club)
+        ) {
             throw new \InvalidArgumentException('The club has not paid its registration fee yet.');
         }
 
-        return DB::transaction(function () use ($club) {
+        $approved = DB::transaction(function () use ($club) {
             $club->update(['status' => ClubStatus::Active]);
 
             // Reinstating a suspended club re-enables its login.
@@ -290,6 +372,27 @@ class ClubService
 
             return $club->fresh();
         });
+
+        $this->notifyApproved($approved, $club->user?->email);
+
+        return $approved;
+    }
+
+    /**
+     * Outside the transaction, and swallowing its own failures: a club that
+     * has been approved stays approved even if the mail can't be queued.
+     */
+    private function notifyApproved(Club $club, ?string $email): void
+    {
+        if (! $email) {
+            return;
+        }
+
+        try {
+            Mail::to($email)->queue(new ClubApprovedMail($club));
+        } catch (\Throwable $e) {
+            Log::warning("Club approval email not queued for club {$club->id}: {$e->getMessage()}");
+        }
     }
 
     /** Suspending a club also blocks its account's login and revokes its tokens. */
@@ -309,6 +412,28 @@ class ClubService
 
             return $club->fresh();
         });
+    }
+
+    /**
+     * Permanently remove a club, its roster/officials/payments (cascade) and
+     * the club's own login account. Files under clubs/{id} are removed by
+     * Club::booted()'s deleting hook.
+     */
+    public function delete(Club $club): void
+    {
+        $owner = $club->user;
+        $label = "{$club->name} ({$club->club_code})";
+
+        DB::transaction(function () use ($club, $owner) {
+            $club->delete();
+
+            if ($owner !== null) {
+                $owner->tokens()->delete();
+                $owner->delete();
+            }
+        });
+
+        Log::info("Club deleted: {$label}");
     }
 
     /**
@@ -557,6 +682,48 @@ class ClubService
             ->withCount(['memberships as members_count' => fn ($q) => $q->where('status', '!=', MembershipStatus::Rejected)])
             ->with(['officials' => fn ($q) => $q->where('show_publicly', true)->orderBy('sort_order')])
             ->findOrFail($id);
+    }
+
+    /**
+     * Counts of a club's roster by category and gender, for the public club
+     * page. Aggregates only — no names, and nothing a visitor couldn't
+     * already work out from the roster itself, which is public via
+     * GET /public/players?club=.
+     *
+     * Players who never had a category or gender recorded are reported as
+     * their own bucket rather than dropped, so the parts add up to the
+     * members_count shown beside them.
+     *
+     * @return array{by_category: array<string, int>, by_gender: array<string, int>}
+     */
+    public function publicMemberStats(Club $club): array
+    {
+        $tally = function (string $column, string $blankLabel) use ($club) {
+            $rows = Player::query()
+                ->join('memberships', 'memberships.player_id', '=', 'players.id')
+                ->where('memberships.club_id', $club->id)
+                ->where('memberships.status', '!=', MembershipStatus::Rejected)
+                ->selectRaw("players.{$column} as bucket, COUNT(DISTINCT players.id) as total")
+                ->groupBy('bucket')
+                ->get();
+
+            $totals = [];
+            foreach ($rows as $row) {
+                // '' on imported rows, NULL on self-registered ones — SQL
+                // groups those separately, so fold and ADD rather than key.
+                $label = ((string) ($row->bucket ?? '')) === '' ? $blankLabel : (string) $row->bucket;
+                $totals[$label] = ($totals[$label] ?? 0) + (int) $row->total;
+            }
+
+            arsort($totals);
+
+            return $totals;
+        };
+
+        return [
+            'by_category' => $tally('category', 'Not recorded'),
+            'by_gender' => $tally('gender', 'Not recorded'),
+        ];
     }
 
     // --- CR-12: club excos --------------------------------------------------

@@ -16,7 +16,9 @@ use App\Models\Player;
 use App\Services\Paystack\PaystackClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -226,22 +228,52 @@ class PaymentService
     }
 
     /**
-     * @return array{total_revenue: int, pending_payments: int, this_month: int}
+     * Honors the same filters as ledger() (search, club_id, type, date
+     * range) — except `status`, which each metric below sets for itself
+     * (that's what "total revenue" vs "pending" already means) — so "the
+     * breakdown for this search" always matches what the table shows.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array{
+     *     total_revenue: int, pending_payments: int, pending_amount: int, this_month: int,
+     *     revenue_by_type: array{club_registration: int, club_renewal: int, player_dues: int},
+     *     revenue_by_month: list<array{period: string, amount: int}>,
+     * }
      */
-    public function summary(?int $clubId = null): array
+    public function summary(array $filters = []): array
     {
+        $withStatus = fn (string $status) => $this->filteredQuery([...$filters, 'status' => $status]);
+
+        $revenueByType = $this->filteredQuery([...$filters, 'status' => PaymentStatus::Completed->value])
+            ->selectRaw('type, sum(amount) as total')
+            ->groupBy('type')
+            ->pluck('total', 'type');
+
+        $months = collect(range(11, 0))->map(fn ($offset) => now()->subMonths($offset)->startOfMonth());
+
+        $revenueByMonth = $months->map(function ($month) use ($filters) {
+            $total = $this->filteredQuery([...$filters, 'status' => PaymentStatus::Completed->value])
+                ->whereYear('created_at', $month->year)
+                ->whereMonth('created_at', $month->month)
+                ->sum('amount');
+
+            return ['period' => $month->format('Y-m'), 'amount' => (int) $total];
+        });
+
         return [
-            'total_revenue' => (int) Payment::where('status', PaymentStatus::Completed->value)
-                ->when($clubId, fn ($q, $v) => $q->where('club_id', $v))
-                ->sum('amount'),
-            'pending_payments' => Payment::where('status', PaymentStatus::Pending->value)
-                ->when($clubId, fn ($q, $v) => $q->where('club_id', $v))
-                ->count(),
-            'this_month' => (int) Payment::where('status', PaymentStatus::Completed->value)
-                ->when($clubId, fn ($q, $v) => $q->where('club_id', $v))
+            'total_revenue' => (int) $withStatus(PaymentStatus::Completed->value)->sum('amount'),
+            'pending_payments' => $withStatus(PaymentStatus::Pending->value)->count(),
+            'pending_amount' => (int) $withStatus(PaymentStatus::Pending->value)->sum('amount'),
+            'this_month' => (int) $withStatus(PaymentStatus::Completed->value)
                 ->whereMonth('created_at', now()->month)
                 ->whereYear('created_at', now()->year)
                 ->sum('amount'),
+            'revenue_by_type' => [
+                'club_registration' => (int) ($revenueByType[PaymentType::ClubRegistration->value] ?? 0),
+                'club_renewal' => (int) ($revenueByType[PaymentType::ClubRenewal->value] ?? 0),
+                'player_dues' => (int) ($revenueByType[PaymentType::PlayerDues->value] ?? 0),
+            ],
+            'revenue_by_month' => $revenueByMonth->values()->all(),
         ];
     }
 
@@ -250,16 +282,101 @@ class PaymentService
      */
     public function ledger(array $filters): LengthAwarePaginator
     {
+        return $this->filteredQuery($filters)
+            ->latest()
+            ->paginate($filters['per_page'] ?? 15);
+    }
+
+    /**
+     * Every row matching the ledger's filters, unpaginated — the CSV
+     * export needs all of them, not just one page.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return Collection<int, Payment>
+     */
+    public function exportRows(array $filters): Collection
+    {
+        return $this->filteredQuery($filters)->with(['club', 'payable'])->latest()->get();
+    }
+
+    /**
+     * The ledger's filter set, shared with summary() and export() so the
+     * three can never drift — "the breakdown for this search" and "the CSV
+     * for this search" must always mean the same rows as the table itself.
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    private function filteredQuery(array $filters): Builder
+    {
         return Payment::query()
             ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
             ->when($filters['method'] ?? null, fn ($q, $v) => $q->where('method', $v))
             ->when($filters['type'] ?? null, fn ($q, $v) => $q->where('type', $v))
             ->when($filters['club_id'] ?? null, fn ($q, $v) => $q->where('club_id', $v))
-            ->latest()
-            ->paginate($filters['per_page'] ?? 15);
+            ->when($filters['search'] ?? null, function ($query, string $search) {
+                $query->where(function ($q) use ($search) {
+                    $q->where('paystack_reference', 'like', "%{$search}%")
+                        ->orWhereHas('club', fn ($c) => $c->where('name', 'like', "%{$search}%"))
+                        ->orWhereHasMorph('payable', [Club::class, Player::class], fn ($p) => $p->where('name', 'like', "%{$search}%"));
+                });
+            })
+            ->when($filters['date_from'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '>=', $v))
+            ->when($filters['date_to'] ?? null, fn ($q, $v) => $q->whereDate('created_at', '<=', $v));
     }
 
-    /** When a club last renewed (or registered, if never renewed), plus a year — unless it's an existing club that has never paid a renewal here, which is due right away (ABCIN has no record of when it last actually renewed). */
+    /**
+     * Every club gets one calendar month before its first ABCIN fee is due,
+     * so a newly approved club can start operating without a pay-now prompt
+     * on day one. After this grace window the normal standing rules apply.
+     */
+    public const FEE_GRACE_MONTHS = 1;
+
+    /** When a club's unpaid registration fee falls due (one month after registration). */
+    public function registrationFeeDueDate(Club $club): ?CarbonImmutable
+    {
+        if ($this->hasPaidRegistration($club)) {
+            return null;
+        }
+
+        return $this->feeGraceEndsAt($club);
+    }
+
+    /** End of the one-month grace window counted from the club's registration date. */
+    public function feeGraceEndsAt(Club $club): ?CarbonImmutable
+    {
+        $anchor = $club->registration_date ?? $club->created_at;
+
+        return $anchor
+            ? CarbonImmutable::parse($anchor)->addMonthNoOverflow()->startOfDay()
+            : null;
+    }
+
+    /** True while the club is still inside its initial one-month fee grace window. */
+    public function isWithinFeeGracePeriod(Club $club): bool
+    {
+        if ($this->hasPaidRegistration($club)) {
+            if (! $club->is_existing) {
+                return false;
+            }
+
+            $hasRenewal = $club->payments()
+                ->where('type', PaymentType::ClubRenewal->value)
+                ->where('status', PaymentStatus::Completed->value)
+                ->exists();
+
+            if ($hasRenewal) {
+                return false;
+            }
+        }
+
+        $dueAt = $this->hasPaidRegistration($club)
+            ? $this->renewalDueDate($club)
+            : $this->registrationFeeDueDate($club);
+
+        return $dueAt !== null && $dueAt->isFuture();
+    }
+
+    /** When a club last renewed (or registered, if never renewed), plus a year — unless it's an existing club that has never paid a renewal here, which is due after its one-month grace window (ABCIN has no record of when it last actually renewed). */
     public function renewalDueDate(Club $club): ?CarbonImmutable
     {
         $lastRenewal = $club->payments()
@@ -269,7 +386,7 @@ class PaymentService
             ->first();
 
         if (! $lastRenewal && $club->is_existing) {
-            return CarbonImmutable::now();
+            return $this->feeGraceEndsAt($club);
         }
 
         $anchor = $lastRenewal?->completed_at ?? $club->registration_date;
@@ -322,7 +439,13 @@ class PaymentService
     public function standingReason(Club $club): ?string
     {
         if (! $this->hasPaidRegistration($club)) {
-            return 'registration_unpaid';
+            $dueAt = $this->registrationFeeDueDate($club);
+
+            if ($dueAt !== null && ! $dueAt->isFuture()) {
+                return 'registration_unpaid';
+            }
+
+            return null;
         }
 
         $dueAt = $this->renewalDueDate($club);
