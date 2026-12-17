@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Enums\ClubStatus;
 use App\Models\Club;
 use App\Support\ClubKeyIndex;
+use App\Support\ImportHeader;
 use Illuminate\Support\Facades\Log;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
@@ -121,12 +122,11 @@ class ClubImportService
         $spreadsheet = IOFactory::load($path);
         $sheet = $spreadsheet->getActiveSheet();
         $data = $sheet->toArray(null, true, true, false);
-        $header = array_map(fn ($cell) => strtolower(trim((string) $cell)), array_shift($data) ?? []);
+        $mapped = ImportHeader::map(array_shift($data) ?? []);
 
         $rows = [];
         foreach ($data as $line) {
-            $row = array_combine($header, array_pad($line, count($header), ''));
-            $rows[] = $this->normalizeRow($row);
+            $rows[] = $this->normalizeRow(ImportHeader::combine($mapped, $line));
         }
 
         return $rows;
@@ -138,12 +138,11 @@ class ClubImportService
     private function readCsv(string $path): array
     {
         $handle = fopen($path, 'r');
-        $header = array_map(fn ($h) => strtolower(trim($h)), fgetcsv($handle) ?: []);
+        $mapped = ImportHeader::map(fgetcsv($handle) ?: []);
         $rows = [];
 
         while (($line = fgetcsv($handle)) !== false) {
-            $row = array_combine($header, array_pad($line, count($header), ''));
-            $rows[] = $this->normalizeRow($row);
+            $rows[] = $this->normalizeRow(ImportHeader::combine($mapped, $line));
         }
 
         fclose($handle);
