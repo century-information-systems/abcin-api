@@ -179,8 +179,7 @@ class AdvertisementService
 
     public function delete(Advertisement $advertisement): void
     {
-        $this->files->deletePublic($advertisement->image_path);
-        $this->files->deletePublic($advertisement->mobile_image_path);
+        $this->files->deletePublicDirectory(self::folder($advertisement));
         $advertisement->delete();
 
         $this->afterWrite('advertisement.deleted', $advertisement, 'deleted');

@@ -271,6 +271,11 @@ class AdvertisementTest extends TestCase
     {
         Sanctum::actingAs($this->userWithRole(Role::ContentManager));
         $advert = $this->advert();
+        // Real uploads live in advertisements/{id}/, the folder the delete removes.
+        $advert->update([
+            'image_path' => "advertisements/{$advert->id}/banner.jpg",
+            'mobile_image_path' => "advertisements/{$advert->id}/mobile.jpg",
+        ]);
         Storage::disk('public')->put($advert->image_path, 'x');
         Storage::disk('public')->put($advert->mobile_image_path, 'x');
 
