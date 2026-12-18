@@ -25,8 +25,11 @@ return new class extends Migration
             $table->string('mobile_image_path')->nullable();
             $table->string('alt_text');
             $table->string('link_url', 2048)->nullable();
-            $table->timestamp('starts_at');
-            $table->timestamp('ends_at');
+            // dateTime, not timestamp: on MySQL with explicit_defaults_for_timestamp
+            // off, a second NOT NULL timestamp gets an invalid zero default and
+            // the CREATE fails. The app runs in UTC, so these hold UTC instants.
+            $table->dateTime('starts_at');
+            $table->dateTime('ends_at');
             $table->unsignedTinyInteger('priority')->default(0);
             $table->boolean('is_active')->default(true);
             $table->text('notes')->nullable();

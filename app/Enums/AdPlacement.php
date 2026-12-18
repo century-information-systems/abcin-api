@@ -31,7 +31,7 @@ enum AdPlacement: string
     public function description(): string
     {
         return match ($this) {
-            self::HomepageBanner => 'Carousel directly under the landing page hero (up to 5 shown).',
+            self::HomepageBanner => 'Carousel on the landing page, between the tournaments and the news (up to 5 shown).',
             self::Sidebar => 'Box on tournament pages and after news articles.',
             self::FooterStrip => 'Strip above the footer on every public page.',
             self::SponsorLogo => 'Logo in the "Our Sponsors" row on the landing page.',
