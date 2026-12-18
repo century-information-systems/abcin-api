@@ -6,7 +6,8 @@ namespace App\Services;
 
 use App\Enums\ClubStatus;
 use App\Models\Club;
-use App\Support\ClubNameNormalizer;
+use App\Support\ClubKeyIndex;
+use App\Support\ImportHeader;
 use Illuminate\Support\Facades\Log;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
@@ -22,8 +23,8 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
  */
 class ClubImportService
 {
-    /** @var array<string, Club>|null normalized name => Club, loaded once per run */
-    private ?array $existing = null;
+    /** Club lookup across spelling variants, loaded once per run. */
+    private ?ClubKeyIndex $existing = null;
 
     /**
      * @return array{created: int, updated: int, skipped: list<array{row: int, reason: string}>}
@@ -82,7 +83,7 @@ class ClubImportService
                     'is_existing' => true,
                 ]);
 
-                $this->existing[ClubNameNormalizer::normalize($name)] = $club;
+                $this->existing->add($club, $name);
                 $created++;
             } catch (\Throwable $e) {
                 $skipped[] = ['row' => $index + 1, 'reason' => $e->getMessage()];
@@ -97,14 +98,14 @@ class ClubImportService
     private function findExisting(string $rawName): ?Club
     {
         if ($this->existing === null) {
-            $this->existing = [];
+            $this->existing = new ClubKeyIndex;
 
             foreach (Club::all() as $club) {
-                $this->existing[ClubNameNormalizer::normalize($club->name)] = $club;
+                $this->existing->add($club);
             }
         }
 
-        return $this->existing[ClubNameNormalizer::normalize($rawName)] ?? null;
+        return $this->existing->find($rawName);
     }
 
     /**
@@ -121,12 +122,11 @@ class ClubImportService
         $spreadsheet = IOFactory::load($path);
         $sheet = $spreadsheet->getActiveSheet();
         $data = $sheet->toArray(null, true, true, false);
-        $header = array_map(fn ($cell) => strtolower(trim((string) $cell)), array_shift($data) ?? []);
+        $mapped = ImportHeader::map(array_shift($data) ?? []);
 
         $rows = [];
         foreach ($data as $line) {
-            $row = array_combine($header, array_pad($line, count($header), ''));
-            $rows[] = $this->normalizeRow($row);
+            $rows[] = $this->normalizeRow(ImportHeader::combine($mapped, $line));
         }
 
         return $rows;
@@ -138,12 +138,11 @@ class ClubImportService
     private function readCsv(string $path): array
     {
         $handle = fopen($path, 'r');
-        $header = array_map(fn ($h) => strtolower(trim($h)), fgetcsv($handle) ?: []);
+        $mapped = ImportHeader::map(fgetcsv($handle) ?: []);
         $rows = [];
 
         while (($line = fgetcsv($handle)) !== false) {
-            $row = array_combine($header, array_pad($line, count($header), ''));
-            $rows[] = $this->normalizeRow($row);
+            $rows[] = $this->normalizeRow(ImportHeader::combine($mapped, $line));
         }
 
         fclose($handle);

@@ -13,7 +13,9 @@ use App\Models\Club;
 use App\Models\Membership;
 use App\Models\Player;
 use App\Models\User;
+use App\Support\ClubKeyIndex;
 use App\Support\ClubNameNormalizer;
+use App\Support\ImportHeader;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
@@ -40,8 +42,8 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
  */
 class PlayerImportService
 {
-    /** @var array<string, Club> normalized name => Club, cached for one import run */
-    private array $clubCache = [];
+    /** Club lookup across spelling variants, rebuilt for each import run. */
+    private ClubKeyIndex $clubCache;
 
     /**
      * @return array{created: int, matched: int, memberships: int, skipped: list<array{row: int, reason: string}>}
@@ -88,12 +90,15 @@ class PlayerImportService
                     continue;
                 }
 
-                $key = ClubNameNormalizer::normalize($raw);
+                $hit = $this->clubCache->find($raw);
 
-                if (isset($this->clubCache[$key])) {
-                    $matched[$key] ??= $raw;
+                if ($hit !== null) {
+                    $matched[ClubNameNormalizer::normalize($hit->name)] ??= $raw;
                 } else {
-                    $new[$key] ??= $raw;
+                    // Keyed by the normalized name, so two spellings of a club
+                    // that is NOT yet in the system still preview as one new
+                    // club rather than two.
+                    $new[ClubNameNormalizer::normalize($raw)] ??= $raw;
                 }
             }
         }
@@ -114,7 +119,7 @@ class PlayerImportService
         array $excludedClubNames = [],
         bool $allowNewClubs = true,
     ): array {
-        $this->clubCache = [];
+        $this->clubCache = new ClubKeyIndex;
         $created = 0;
         $matched = 0;
         $membershipsMade = 0;
@@ -144,6 +149,21 @@ class PlayerImportService
 
                     if ($player) {
                         $matched++;
+
+                        // Fill blanks the row can answer, so re-running an
+                        // import repairs a player rather than just counting
+                        // them as matched — an earlier upload that dropped the
+                        // phone column left these empty. Blanks only: a value
+                        // someone has since corrected by hand is never
+                        // overwritten by a stale sheet.
+                        $backfill = array_filter([
+                            'phone' => $player->phone ? null : $phone,
+                            'category' => $player->category ? null : $category->value,
+                        ]);
+
+                        if ($backfill !== []) {
+                            $player->forceFill($backfill)->save();
+                        }
                     } else {
                         $player = Player::create([
                             'name' => $name,
@@ -204,6 +224,21 @@ class PlayerImportService
     /**
      * @return list<array{name: string, primary_club: string, secondary_club: string, phone: string, category: string}>
      */
+    /**
+     * @param  array<string, string>  $row
+     * @return array{name: string, primary_club: string, secondary_club: string, phone: string, category: string}
+     */
+    private function shapeRow(array $row): array
+    {
+        return [
+            'name' => $row['name'] ?? '',
+            'primary_club' => $row['primary_club'] ?? '',
+            'secondary_club' => $row['secondary_club'] ?? '',
+            'phone' => $row['phone'] ?? '',
+            'category' => $row['category'] ?? '',
+        ];
+    }
+
     private function readRows(string $path): array
     {
         $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
@@ -215,18 +250,11 @@ class PlayerImportService
         $spreadsheet = IOFactory::load($path);
         $sheet = $spreadsheet->getActiveSheet();
         $data = $sheet->toArray(null, true, true, false);
-        $header = array_map(fn ($cell) => strtolower(trim((string) $cell)), array_shift($data) ?? []);
+        $mapped = ImportHeader::map(array_shift($data) ?? []);
 
         $rows = [];
         foreach ($data as $line) {
-            $row = array_combine($header, array_pad($line, count($header), ''));
-            $rows[] = [
-                'name' => (string) ($row['name'] ?? ''),
-                'primary_club' => (string) ($row['primary_club'] ?? ''),
-                'secondary_club' => (string) ($row['secondary_club'] ?? ''),
-                'phone' => (string) ($row['phone'] ?? ''),
-                'category' => (string) ($row['category'] ?? ''),
-            ];
+            $rows[] = $this->shapeRow(ImportHeader::combine($mapped, $line));
         }
 
         return $rows;
@@ -238,18 +266,11 @@ class PlayerImportService
     private function readCsv(string $path): array
     {
         $handle = fopen($path, 'r');
-        $header = array_map(fn ($h) => strtolower(trim($h)), fgetcsv($handle) ?: []);
+        $mapped = ImportHeader::map(fgetcsv($handle) ?: []);
         $rows = [];
 
         while (($line = fgetcsv($handle)) !== false) {
-            $row = array_combine($header, array_pad($line, count($header), ''));
-            $rows[] = [
-                'name' => (string) ($row['name'] ?? ''),
-                'primary_club' => (string) ($row['primary_club'] ?? ''),
-                'secondary_club' => (string) ($row['secondary_club'] ?? ''),
-                'phone' => (string) ($row['phone'] ?? ''),
-                'category' => (string) ($row['category'] ?? ''),
-            ];
+            $rows[] = $this->shapeRow(ImportHeader::combine($mapped, $line));
         }
 
         fclose($handle);
@@ -327,13 +348,13 @@ class PlayerImportService
      */
     private function resolveClub(string $rawName, array $excludedNormalized, bool $allowNewClubs): ?Club
     {
-        $key = ClubNameNormalizer::normalize($rawName);
-
         $this->loadClubCache();
 
-        if (isset($this->clubCache[$key])) {
-            return $this->clubCache[$key];
+        if ($hit = $this->clubCache->find($rawName)) {
+            return $hit;
         }
+
+        $key = ClubNameNormalizer::normalize($rawName);
 
         if (! $allowNewClubs || isset($excludedNormalized[$key])) {
             return null;
@@ -350,19 +371,21 @@ class PlayerImportService
             'is_existing' => true,
         ]);
 
-        $this->clubCache[$key] = $club;
+        $this->clubCache->add($club, $rawName);
 
         return $club;
     }
 
     private function loadClubCache(): void
     {
-        if (! empty($this->clubCache)) {
+        if (isset($this->clubCache) && ! $this->clubCache->isEmpty()) {
             return;
         }
 
+        $this->clubCache ??= new ClubKeyIndex;
+
         foreach (Club::all() as $club) {
-            $this->clubCache[ClubNameNormalizer::normalize($club->name)] = $club;
+            $this->clubCache->add($club);
         }
     }
 
