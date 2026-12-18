@@ -121,6 +121,25 @@ class TournamentTest extends TestCase
         }
     }
 
+    public function test_admin_entries_include_player_club(): void
+    {
+        $admin = $this->admin();
+        Sanctum::actingAs($admin);
+        $id = $this->postJson('/api/v1/admin/tournaments', $this->payload())->assertCreated()->json('data.id');
+        $this->postJson("/api/v1/admin/tournaments/{$id}/publish")->assertOk();
+        $event = Tournament::findOrFail($id)->events()->firstOrFail();
+        $player = $this->player();
+        $clubName = $player->memberships()->firstOrFail()->club->name;
+
+        Sanctum::actingAs($player->user);
+        $this->postJson("/api/v1/tournament-events/{$event->id}/enter")->assertCreated();
+
+        Sanctum::actingAs($admin);
+        $this->getJson("/api/v1/admin/tournaments/{$id}/entries")
+            ->assertOk()
+            ->assertJsonPath('data.0.player_club', $clubName);
+    }
+
     public function test_doubles_requires_partner_acceptance_and_mixed_pair(): void
     {
         Sanctum::actingAs($this->admin());
