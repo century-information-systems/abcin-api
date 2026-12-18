@@ -330,4 +330,24 @@ class TournamentTest extends TestCase
         $this->assertDatabaseHas('bracket_matches', ['bracket_id' => $draw['bracket']['id'], 'side' => 'grand_final']);
         $this->assertNotNull(BracketMatch::where('bracket_id', $draw['bracket']['id'])->where('side', 'grand_final')->firstOrFail()->winner_entry_id);
     }
+
+    public function test_admin_entries_list_carries_each_entrants_club_but_not_their_nin(): void
+    {
+        Sanctum::actingAs($this->admin());
+        $id = $this->postJson('/api/v1/admin/tournaments', $this->payload())->json('data.id');
+        $this->postJson("/api/v1/admin/tournaments/{$id}/publish")->assertOk();
+        $event = Tournament::findOrFail($id)->events()->firstOrFail();
+        $player = $this->player();
+        Sanctum::actingAs($player->user);
+        $this->postJson("/api/v1/tournament-events/{$event->id}/enter")->assertCreated();
+
+        Sanctum::actingAs($this->admin());
+        $entry = $this->getJson("/api/v1/admin/tournaments/{$id}/entries")->assertOk()->json('data.0');
+
+        $this->assertSame($player->name, $entry['player']['name']);
+        $this->assertSame($player->primaryClub()->name, $entry['player']['club']['name']);
+        $this->assertSame($event->id, $entry['event']['id']);
+        $this->assertArrayHasKey('created_at', $entry);
+        $this->assertArrayNotHasKey('nin', $entry['player']);
+    }
 }
