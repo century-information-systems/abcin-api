@@ -93,6 +93,12 @@ class FileStorageService
         }
     }
 
+    /** A whole folder, e.g. one advert's uploads once it is deleted. */
+    public function deletePublicDirectory(string $directory): void
+    {
+        Storage::disk(self::PUBLIC_DISK)->deleteDirectory($directory);
+    }
+
     public function deletePrivate(?string $path): void
     {
         if ($path !== null && $path !== '') {
